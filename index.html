@@ -7,12 +7,12 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <title>Chess — Instant Multiplayer Chess</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23739552'/%3E%3Crect x='4' y='4' width='12' height='12' rx='1' fill='%23ebecd0'/%3E%3Crect x='16' y='16' width='12' height='12' rx='1' fill='%23ebecd0'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/base.css?v=20261113k">
-  <link rel="stylesheet" href="css/board.css?v=20261113k">
-  <link rel="stylesheet" href="css/sidebar.css?v=20261113k">
-  <link rel="stylesheet" href="css/chat.css?v=20261113k">
-  <link rel="stylesheet" href="css/editor.css?v=20261113k">
-  <link rel="stylesheet" href="css/responsive.css?v=20261113k">
+  <link rel="stylesheet" href="css/base.css?v=20261202a">
+  <link rel="stylesheet" href="css/board.css?v=20261202a">
+  <link rel="stylesheet" href="css/sidebar.css?v=20261202a">
+  <link rel="stylesheet" href="css/chat.css?v=20261202a">
+  <link rel="stylesheet" href="css/editor.css?v=20261202a">
+  <link rel="stylesheet" href="css/responsive.css?v=20261202a">
 </head>
 <body>
   <!-- Inline Vector Icon Sprite (Font Awesome 6 Free Solid CC-BY-4.0 & Game-Icons CC-BY-3.0) -->
@@ -53,6 +53,13 @@
       <ellipse cx="12" cy="12" rx="10" ry="4.4" transform="rotate(-35 12 12)" fill="none" stroke="currentColor" stroke-width="1.65" opacity="0.88"/>
       <path fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round" d="M9.6 9.3a2.6 2.6 0 0 1 5 0.7c0 1.6-1.8 2-2.4 2.9-.2.3-.2.7-.2 1.1"/>
       <circle cx="12" cy="16.5" r="1.25" fill="currentColor"/>
+    </symbol>
+
+    <!-- Premove Chess: Blind Advance Double Chevrons -->
+    <symbol id="icon-variant-premove" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M5 6.5 11 12l-6 5.5"/>
+      <path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M12.5 6.5 18.5 12l-6 5.5"/>
+      <line x1="20.5" y1="6.5" x2="20.5" y2="17.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" opacity="0.78"/>
     </symbol>
 
     <!-- UI Utility Icons (Lucide ISC) -->
@@ -148,6 +155,16 @@
           <div class="promotion-backdrop hidden" id="promotion-backdrop">
             <div class="promotion-menu" id="promotion-menu" role="dialog" aria-label="Choose promotion piece"></div>
           </div>
+
+          <!-- Premove Chess Local Pass-and-Play Privacy Curtain -->
+          <div class="premove-privacy-overlay hidden" id="premove-privacy-overlay" role="dialog" aria-label="Switch local player">
+            <div class="premove-privacy-card">
+              <svg class="premove-privacy-glyph" width="28" height="28" aria-hidden="true"><use href="#icon-variant-premove"></use></svg>
+              <div class="premove-privacy-title" id="premove-privacy-title">Black's Turn</div>
+              <div class="premove-privacy-sub">Opponent's latest move stays hidden until you move.</div>
+              <button type="button" class="btn btn-primary" id="premove-reveal-btn">Show My Board</button>
+            </div>
+          </div>
         </div>
 
         <!-- Dice Chess Side Tray / Roll Panel -->
@@ -216,6 +233,15 @@
         <div class="secret-pick-actions">
           <button type="button" class="btn btn-secondary btn-sm" id="secret-random-btn">Random</button>
           <button type="button" class="btn btn-primary btn-sm" id="secret-confirm-btn" disabled>Confirm</button>
+        </div>
+      </div>
+
+      <!-- Premove Chess Outcome / Auto-Pass / Local Handoff Bar -->
+      <div class="premove-action-bar hidden" id="premove-action-bar" role="region" aria-label="Premove Chess notice">
+        <span class="premove-action-text" id="premove-action-text"></span>
+        <div class="premove-action-buttons">
+          <button type="button" class="btn btn-secondary btn-sm hidden" id="premove-pass-turn-btn">Pass Turn</button>
+          <button type="button" class="btn btn-primary btn-sm hidden" id="premove-handoff-btn">Pass to Black</button>
         </div>
       </div>
 
@@ -455,6 +481,14 @@
               <span class="variant-card-title">Schr&ouml;dinger's Chess</span>
               <span class="variant-info-dot" data-variant-info="schrodinger" role="button" tabindex="0" aria-label="About Schr&ouml;dinger's Chess rules">i</span>
             </button>
+
+            <button type="button" class="variant-btn" data-variant="premove">
+              <span class="variant-icon-badge" data-variant="premove" aria-hidden="true">
+                <svg class="variant-glyph"><use href="#icon-variant-premove"></use></svg>
+              </span>
+              <span class="variant-card-title">Premove Chess</span>
+              <span class="variant-info-dot" data-variant-info="premove" role="button" tabindex="0" aria-label="About Premove Chess rules">i</span>
+            </button>
           </div>
 
           <div class="preset-row" id="preset-row">
@@ -604,6 +638,7 @@
               <button type="button" class="editor-chip" data-variant="secret">Secret Queen</button>
               <button type="button" class="editor-chip" data-variant="dice">Dice Chess</button>
               <button type="button" class="editor-chip" data-variant="schrodinger">Schr&ouml;dinger</button>
+              <button type="button" class="editor-chip" data-variant="premove">Premove</button>
             </div>
           </div>
 
@@ -724,6 +759,14 @@
             <span class="variant-card-title">Schr&ouml;dinger's Chess</span>
             <span class="variant-info-dot" data-variant-info="schrodinger" role="button" tabindex="0" aria-label="About Schr&ouml;dinger's Chess rules">i</span>
           </button>
+
+          <button type="button" class="variant-btn" data-variant="premove">
+            <span class="variant-icon-badge" data-variant="premove" aria-hidden="true">
+              <svg class="variant-glyph"><use href="#icon-variant-premove"></use></svg>
+            </span>
+            <span class="variant-card-title">Premove Chess</span>
+            <span class="variant-info-dot" data-variant-info="premove" role="button" tabindex="0" aria-label="About Premove Chess rules">i</span>
+          </button>
         </div>
       </section>
 
@@ -836,6 +879,11 @@
             <span>Schr&ouml;dinger</span>
             <span class="variant-info-dot variant-info-dot-sm" data-variant-info="schrodinger" role="button" tabindex="0" aria-label="About Schr&ouml;dinger's Chess rules">i</span>
           </button>
+          <button type="button" class="local-variant-btn" data-variant="premove">
+            <svg class="variant-mini-glyph" aria-hidden="true"><use href="#icon-variant-premove"></use></svg>
+            <span>Premove</span>
+            <span class="variant-info-dot variant-info-dot-sm" data-variant-info="premove" role="button" tabindex="0" aria-label="About Premove Chess rules">i</span>
+          </button>
         </div>
         <div class="controls-row" id="local-controls">
           <button type="button" class="btn btn-secondary" id="reset-local-btn">Reset Board</button>
@@ -878,22 +926,23 @@
     src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"
     onerror="var s=document.createElement('script');s.src='https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';document.head.appendChild(s);"
   ></script>
-  <script src="js/variants.js?v=20261113k"></script>
-  <script src="js/schrodinger.js?v=20261113k"></script>
-  <script src="js/engine.js?v=20261113k"></script>
-  <script src="js/audio.js?v=20261113k"></script>
-  <script src="js/pieces.js?v=20261113k"></script>
-  <script src="js/state.js?v=20261113k"></script>
-  <script src="js/network-codec.js?v=20261113k"></script>
-  <script src="js/network-transport.js?v=20261113k"></script>
-  <script src="js/network-session.js?v=20261113k"></script>
-  <script src="js/ui-premoves.js?v=20261113k"></script>
-  <script src="js/ui-input.js?v=20261113k"></script>
-  <script src="js/ui-board.js?v=20261113k"></script>
-  <script src="js/ui-dice.js?v=20261113k"></script>
-  <script src="js/ui-schrodinger.js?v=20261113k"></script>
-  <script src="js/ui-chat.js?v=20261113k"></script>
-  <script src="js/ui-panels.js?v=20261113k"></script>
-  <script src="js/main.js?v=20261113k"></script>
+  <script src="js/variants.js?v=20261202a"></script>
+  <script src="js/schrodinger.js?v=20261202a"></script>
+  <script src="js/premove-chess.js?v=20261202a"></script>
+  <script src="js/engine.js?v=20261202a"></script>
+  <script src="js/audio.js?v=20261202a"></script>
+  <script src="js/pieces.js?v=20261202a"></script>
+  <script src="js/state.js?v=20261202a"></script>
+  <script src="js/network-codec.js?v=20261202a"></script>
+  <script src="js/network-transport.js?v=20261202a"></script>
+  <script src="js/network-session.js?v=20261202a"></script>
+  <script src="js/ui-premoves.js?v=20261202a"></script>
+  <script src="js/ui-input.js?v=20261202a"></script>
+  <script src="js/ui-board.js?v=20261202a"></script>
+  <script src="js/ui-dice.js?v=20261202a"></script>
+  <script src="js/ui-schrodinger.js?v=20261202a"></script>
+  <script src="js/ui-chat.js?v=20261202a"></script>
+  <script src="js/ui-panels.js?v=20261202a"></script>
+  <script src="js/main.js?v=20261202a"></script>
 </body>
 </html>

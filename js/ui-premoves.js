@@ -19,6 +19,38 @@ function getFogViewerColor() {
   return net.mode === 'online' ? net.myColor : gameState.turn;
 }
 
+function isPremoveChessActiveNow() {
+  return Boolean(
+    getVariantDef(gameState).premoveChess &&
+      gameState.status === 'playing' &&
+      net.mode !== 'waiting' &&
+      net.mode !== 'setup' &&
+      net.mode !== 'joining' &&
+      net.mode !== 'editor'
+  );
+}
+
+function getPremoveViewerColor() {
+  if (net.mode === 'online') return net.myColor;
+  if (premoveLocalPhase === 'review' && (premoveLocalViewer === 'w' || premoveLocalViewer === 'b')) {
+    return premoveLocalViewer;
+  }
+  return gameState.turn;
+}
+
+function isPremoveBlindTurnNow() {
+  return Boolean(
+    isPremoveChessActiveNow() &&
+      gameState.moveHistory.length > 0 &&
+      getPremoveViewerColor() === gameState.turn
+  );
+}
+
+function getPremoveEffectiveLivePly() {
+  if (!isPremoveChessActiveNow()) return gameState.moveHistory.length;
+  return getPremoveVisiblePly(gameState, getPremoveViewerColor());
+}
+
 function getReplayMinPly() {
   const frames = gameState.historyFrames;
   if (!frames || frames.length === 0) return gameState.moveHistory.length;
@@ -36,6 +68,11 @@ function getFrameForPly(ply) {
 }
 
 function getDisplayedFrame() {
+  if (isPremoveChessActiveNow()) {
+    const maxVis = getPremoveEffectiveLivePly();
+    const effectivePly = isViewingLive() ? maxVis : Math.min(viewPly, maxVis);
+    return getFrameForPly(effectivePly);
+  }
   return getFrameForPly(viewPly);
 }
 
@@ -72,6 +109,10 @@ function canPlayerMovePiece(color) {
   if (net.mode === 'waiting' || net.mode === 'joining' || net.mode === 'setup') return false;
   const isMyTurn = net.mode === 'online' ? gameState.turn === net.myColor : true;
   if (!isMyTurn) return false;
+  if (getVariantDef(gameState).premoveChess) {
+    if (net.mode === 'local' && premoveLocalPhase !== 'play') return false;
+    if (net.mode === 'online' && premovePendingMove) return false;
+  }
   if (getVariantDef(gameState).diceChess) {
     if (
       !gameState.dice ||
@@ -94,6 +135,7 @@ function canUsePremoveMode() {
     net.mode === 'online' &&
     gameState.status === 'playing' &&
     !opponentDisconnected &&
+    !getVariantDef(gameState).premoveChess &&
     gameState.turn !== net.myColor
   );
 }
@@ -161,8 +203,20 @@ function clearDiceAutoPassTimer() {
   clearDiceAudioSettleTimer();
 }
 
+function clearPremoveAutoPassTimer() {
+  if (premoveAutoPassTimer) {
+    clearTimeout(premoveAutoPassTimer);
+    premoveAutoPassTimer = null;
+  }
+}
+
 function clearBoardTransientUI() {
   clearDiceAutoPassTimer();
+  clearPremoveAutoPassTimer();
+  premoveLocalPhase = 'play';
+  premoveLocalViewer = null;
+  premoveOutcomeNotice = '';
+  premovePendingMove = null;
   lastRenderedDiceKey = '';
   if (typeof hideVariantTooltip === 'function') {
     hideVariantTooltip();
@@ -418,7 +472,8 @@ function requestOrOpenPromotion(from, to, viaDrag = false) {
       submitPlayerMove(from, to, legal[0].promotion, viaDrag, false);
       return true;
     }
-    const moverColor = getPieceColor(gameState.board[from.r][from.c]);
+    const liveBoard = getInteractiveLiveBoard();
+    const moverColor = getPieceColor(liveBoard[from.r][from.c]) || gameState.turn;
     clearSelection();
     openPromotionPicker(from, to, moverColor, viaDrag, false);
     renderBoard();
@@ -438,12 +493,26 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
 
   if (net.mode === 'local') {
     const prevState = gameState;
+    const isPremoveVar = Boolean(getVariantDef(gameState).premoveChess);
     const next = tryMakeMove(gameState, from, to, promotion);
     if (next) {
       gameState = next;
       viewPly = gameState.moveHistory.length;
-      if (!viaDrag) {
-        queueSlideAnimationFromFrame(gameState.historyFrames[gameState.historyFrames.length - 1]);
+      const latestFrame = gameState.historyFrames[gameState.historyFrames.length - 1];
+      if (isPremoveVar) {
+        premoveOutcomeNotice = describePremoveOutcomeForMover(latestFrame);
+        if (gameState.status === 'playing') {
+          premoveLocalViewer = prevState.turn;
+          premoveLocalPhase = 'review';
+        } else {
+          premoveLocalViewer = null;
+          premoveLocalPhase = 'play';
+        }
+      }
+      const allowAnim =
+        !latestFrame?.meta?.fizzled && (!viaDrag || Boolean(latestFrame?.meta?.intercepted));
+      if (allowAnim) {
+        queueSlideAnimationFromFrame(latestFrame);
       }
       playMoveFeedbackSound(prevState, gameState, true);
       renderAll();
@@ -463,6 +532,7 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
     if (net.role === 'host') {
       if (gameState.turn !== net.myColor) return;
       const prevState = gameState;
+      const isPremoveVar = Boolean(getVariantDef(gameState).premoveChess);
       const candidate = tryMakeMove(gameState, from, to, promotion);
       if (!candidate) {
         const pinTrigger = checkSecretQueenPinInteraction(gameState, from, to);
@@ -491,8 +561,14 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
       net.drawOfferedBy = null;
       viewPly = gameState.moveHistory.length;
 
-      if (!viaDrag) {
-        queueSlideAnimationFromFrame(gameState.historyFrames[gameState.historyFrames.length - 1]);
+      const latestFrame = gameState.historyFrames[gameState.historyFrames.length - 1];
+      if (isPremoveVar) {
+        premoveOutcomeNotice = describePremoveOutcomeForMover(latestFrame);
+      }
+      const allowAnim =
+        !latestFrame?.meta?.fizzled && (!viaDrag || Boolean(latestFrame?.meta?.intercepted));
+      if (allowAnim) {
+        queueSlideAnimationFromFrame(latestFrame);
       }
       if (fromPremove && typeof setTimeout === 'function') {
         const snapPrev = prevState;
@@ -506,6 +582,29 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
     } else if (net.role === 'guest') {
       if (gameState.turn !== net.myColor) return;
       const prevState = gameState;
+      if (getVariantDef(gameState).premoveChess) {
+        const legal = getLegalMovesForSquare(gameState, from.r, from.c).filter(
+          (m) => m.to.r === to.r && m.to.c === to.c
+        );
+        if (legal.length === 0) return;
+        let chosenPromo = null;
+        if (legal[0].promotion !== null) {
+          const validPromos = getPromotionTypes(gameState);
+          chosenPromo = promotion && validPromos.includes(promotion) ? promotion : null;
+          if (!chosenPromo) return;
+        }
+        premovePendingMove = { from: { r: from.r, c: from.c }, to: { r: to.r, c: to.c }, promotion: chosenPromo };
+        drag.justDroppedMove = Boolean(viaDrag);
+        net.drawOfferedBy = null;
+        sendPacket(net.conn, {
+          type: 'move_request',
+          from: { r: from.r, c: from.c },
+          to: { r: to.r, c: to.c },
+          promotion: chosenPromo
+        });
+        renderAll();
+        return;
+      }
       const preview = tryMakeMove(gameState, from, to, promotion);
       if (!preview) {
         const pinTrigger = checkSecretQueenPinInteraction(gameState, from, to);
@@ -941,10 +1040,98 @@ function doesPremoveRequirePromotion(projState, from, to, color) {
 }
 
 function getInteractiveLiveBoard() {
+  if (isPremoveChessActiveNow()) {
+    return getPremoveVisibleState(gameState, getPremoveViewerColor()).board;
+  }
   if (canUsePremoveMode() && premoveQueue.length > 0) {
     return getProjectedPremoveState().board;
   }
   return gameState.board;
+}
+
+function executePremovePassTurn() {
+  if (!getVariantDef(gameState).premoveChess || gameState.status !== 'playing') return;
+  if (opponentDisconnected) return;
+  if (getAllLegalMoves(gameState, gameState.turn).length > 0) return;
+
+  clearPremoveAutoPassTimer();
+  clearSelection();
+  clearAnnotations();
+  viewPly = gameState.moveHistory.length;
+
+  if (net.mode === 'local') {
+    if (premoveLocalPhase !== 'play') return;
+    const prevState = gameState;
+    const next = applyPremovePassTurn(gameState);
+    if (next) {
+      gameState = next;
+      viewPly = gameState.moveHistory.length;
+      premoveOutcomeNotice = 'No legal premoves — turn passed.';
+      if (gameState.status === 'playing') {
+        premoveLocalViewer = prevState.turn;
+        premoveLocalPhase = 'review';
+      } else {
+        premoveLocalViewer = null;
+        premoveLocalPhase = 'play';
+      }
+      playMoveFeedbackSound(prevState, gameState, true);
+      renderAll();
+    }
+    return;
+  }
+
+  if (net.mode === 'online') {
+    if (gameState.turn !== net.myColor) return;
+    if (net.role === 'host') {
+      if (!commitHostClockTurn(net.myColor)) {
+        reconcileInteractionAfterTurnChange();
+        playSound('gameEnd');
+        broadcastHostState();
+        renderAll();
+        return;
+      }
+      const prevState = gameState;
+      const next = applyPremovePassTurn(gameState);
+      if (next) {
+        gameState = next;
+        if (gameState.status !== 'playing') {
+          clockState.running = false;
+        }
+        net.drawOfferedBy = null;
+        viewPly = gameState.moveHistory.length;
+        premoveOutcomeNotice = 'No legal premoves — turn passed.';
+        playMoveFeedbackSound(prevState, gameState, true);
+        broadcastHostState();
+        renderAll();
+      }
+    } else if (net.role === 'guest') {
+      premovePendingMove = { isPass: true };
+      sendPacket(net.conn, { type: 'premove_pass' });
+      renderAll();
+    }
+  }
+}
+
+function advancePremoveLocalPhase(nextPhase) {
+  if (net.mode !== 'local' || !getVariantDef(gameState).premoveChess || gameState.status !== 'playing') {
+    premoveLocalPhase = 'play';
+    premoveLocalViewer = null;
+    return;
+  }
+  clearSelection();
+  clearAnnotations();
+  cancelActiveDrag();
+  closePromotionPicker();
+  if (nextPhase === 'handoff') {
+    premoveLocalPhase = 'handoff';
+    premoveOutcomeNotice = '';
+  } else {
+    premoveLocalPhase = 'play';
+    premoveLocalViewer = null;
+    premoveOutcomeNotice = '';
+  }
+  viewPly = gameState.moveHistory.length;
+  renderAll();
 }
 
 function enqueuePremove(from, to, promotion = null) {

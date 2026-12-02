@@ -266,6 +266,7 @@ function serializeAuthoritativeState(state) {
     historyFrames: (state.historyFrames || []).map((f) => ({
       board: f.board,
       turn: f.turn,
+      castling: f.castling ? { ...f.castling } : null,
       inCheck: Boolean(f.inCheck),
       lastMove: f.lastMove,
       captured: f.captured,
@@ -350,13 +351,130 @@ function maskFrameForFogPeer(state, frame, peerColor, vDef, overrideVisSet = nul
   };
 }
 
-// Network-level Fog of War anti-cheat serializer:
-// While a Fog of War game is actively in progress, strips all hidden Host pieces,
-// opponent castling rights, captured counts, and opponent SAN moves before sending to Guest
-// across both the live state and any replay frames. As soon as the game ends (status !== 'playing'),
-// sends the full unmasked state & replay!
+function sanitizePremoveFrameMetaForPeer(meta, peerColor) {
+  if (!meta || typeof meta !== 'object') return null;
+  if (meta.fizzled && meta.moverColor !== peerColor) {
+    return {
+      moverColor: meta.moverColor,
+      isCapture: false,
+      isDrop: false,
+      dropType: null,
+      castleSide: null,
+      rookMove: null,
+      promotion: null,
+      isPass: Boolean(meta.isPass),
+      fizzled: true,
+      fizzleReason: null,
+      intercepted: false,
+      isHidden: Boolean(meta.isHidden),
+      plannedFrom: null,
+      plannedTo: null
+    };
+  }
+  return { ...meta };
+}
+
+// Network-level Fog of War & Premove Chess anti-cheat serializer:
+// Strips hidden opponent moves/pieces over the wire while a game is actively in progress.
+// As soon as the game ends (status !== 'playing'), sends the full unmasked state & replay!
 function serializeStateForPeer(state, peerColor) {
   const vDef = getVariantDef(state);
+  if (vDef.premoveChess) {
+    const totalPlies = Array.isArray(state.moveHistory) ? state.moveHistory.length : 0;
+    if (state.status === 'playing' && state.turn === peerColor && totalPlies > 0) {
+      const visPly = totalPlies - 1;
+      const visFrame = getPremoveFrameAtPly(state, visPly) || makeHistoryFrame(state, null);
+      const rawFrames =
+        Array.isArray(state.historyFrames) && state.historyFrames.length > 0
+          ? state.historyFrames
+          : [makeHistoryFrame(state, null)];
+      const revealedRaw = rawFrames.length > 1 ? rawFrames.slice(0, -1) : rawFrames.slice();
+      const tailRevealed = revealedRaw.length > 15 ? revealedRaw.slice(-15) : revealedRaw;
+      const maskedFrames = tailRevealed.map((f) => ({
+        board: f.board,
+        turn: f.turn,
+        castling: f.castling ? { ...f.castling } : null,
+        inCheck: false,
+        lastMove: f.lastMove,
+        captured: f.captured,
+        pockets: { w: [], b: [] },
+        secretQueens: null,
+        dice: null,
+        schrodinger: null,
+        meta: sanitizePremoveFrameMetaForPeer(f.meta, peerColor)
+      }));
+      const hostColor = peerColor === 'w' ? 'b' : 'w';
+      maskedFrames.push({
+        board: visFrame.board,
+        turn: state.turn,
+        castling: visFrame.castling ? { ...visFrame.castling } : null,
+        inCheck: false,
+        lastMove: visFrame.lastMove,
+        captured: visFrame.captured,
+        pockets: { w: [], b: [] },
+        secretQueens: null,
+        dice: null,
+        schrodinger: null,
+        meta: {
+          moverColor: hostColor,
+          isCapture: false,
+          isDrop: false,
+          dropType: null,
+          castleSide: null,
+          rookMove: null,
+          promotion: null,
+          isPass: false,
+          fizzled: false,
+          fizzleReason: null,
+          intercepted: false,
+          isHidden: true,
+          plannedFrom: null,
+          plannedTo: null
+        }
+      });
+
+      const maskedHistory = state.moveHistory.map((san, idx) =>
+        idx === totalPlies - 1 ? '?' : san
+      );
+      const visCastling = visFrame.castling || { wK: false, wQ: false, bK: false, bQ: false };
+      return {
+        variant: state.variant,
+        board: visFrame.board,
+        turn: state.turn,
+        castling: {
+          wK: Boolean(visCastling.wK),
+          wQ: Boolean(visCastling.wQ),
+          bK: Boolean(visCastling.bK),
+          bQ: Boolean(visCastling.bQ)
+        },
+        enPassant: null,
+        halfMoveClock: 0,
+        fullMoveNumber: state.fullMoveNumber,
+        status: state.status,
+        winner: null,
+        inCheck: false,
+        lastMove: visFrame.lastMove,
+        moveHistory: maskedHistory,
+        captured: visFrame.captured || { w: [], b: [] },
+        pockets: { w: [], b: [] },
+        promoted: [],
+        historyFrames: maskedFrames,
+        premoveMasked: true
+      };
+    }
+
+    const auth = serializeAuthoritativeState(state);
+    if (state.status === 'playing' && Array.isArray(auth.historyFrames) && auth.historyFrames.length > 8) {
+      auth.historyFrames = auth.historyFrames.slice(-8);
+    }
+    auth.historyFrames = (auth.historyFrames || []).map((f) => ({
+      ...f,
+      meta: sanitizePremoveFrameMetaForPeer(f.meta, peerColor)
+    }));
+    auth.premoveMasked = false;
+    return auth;
+  }
+
   if (!vDef.fogOfWar || state.status !== 'playing') {
     const auth = serializeAuthoritativeState(state);
     if (state.status === 'playing' && Array.isArray(auth.historyFrames) && auth.historyFrames.length > 8) {
@@ -522,11 +640,24 @@ function validateAndHydrateState(raw) {
   };
 
   const isFogMasked = Boolean(raw.fogMasked && cleanVariant === 'fog' && raw.status === 'playing');
+  const isPremoveMasked = Boolean(
+    raw.premoveMasked && cleanVariant === 'premove' && raw.status === 'playing'
+  );
   const cleanFogVisible =
     isFogMasked && Array.isArray(raw.fogVisible)
       ? raw.fogVisible.slice(0, 64).filter(isValidCoordKey)
       : null;
   const cleanFogMoves = isFogMasked ? sanitizeLegalMoveList(raw.fogLegalMoves) : null;
+  const allowedFizzleReasons = [
+    'captured',
+    'friendly_occupied',
+    'pawn_miss',
+    'pawn_blocked',
+    'rook_captured',
+    'castle_blocked',
+    'no_moves',
+    'blocked'
+  ];
 
   const cleanFrames = [];
   if (Array.isArray(raw.historyFrames)) {
@@ -537,6 +668,15 @@ function validateAndHydrateState(raw) {
       cleanFrames.push({
         board: fb,
         turn: f.turn === 'b' ? 'b' : 'w',
+        castling:
+          f.castling && typeof f.castling === 'object'
+            ? {
+                wK: Boolean(f.castling.wK),
+                wQ: Boolean(f.castling.wQ),
+                bK: Boolean(f.castling.bK),
+                bQ: Boolean(f.castling.bQ)
+              }
+            : null,
         inCheck: Boolean(f.inCheck),
         lastMove: sanitizeLastMoveObj(f.lastMove),
         captured: {
@@ -577,7 +717,21 @@ function validateAndHydrateState(raw) {
                   typeof f.meta.promotion === 'string' && PIECE_DEFS[f.meta.promotion]
                     ? f.meta.promotion
                     : null,
-                isPass: Boolean(f.meta.isPass)
+                isPass: Boolean(f.meta.isPass),
+                fizzled: Boolean(f.meta.fizzled),
+                fizzleReason:
+                  typeof f.meta.fizzleReason === 'string' &&
+                  allowedFizzleReasons.includes(f.meta.fizzleReason)
+                    ? f.meta.fizzleReason
+                    : null,
+                intercepted: Boolean(f.meta.intercepted),
+                isHidden: Boolean(f.meta.isHidden),
+                plannedFrom: isValidCoordObj(f.meta.plannedFrom)
+                  ? { r: f.meta.plannedFrom.r, c: f.meta.plannedFrom.c }
+                  : null,
+                plannedTo: isValidCoordObj(f.meta.plannedTo)
+                  ? { r: f.meta.plannedTo.r, c: f.meta.plannedTo.c }
+                  : null
               }
             : null
       });
@@ -633,6 +787,7 @@ function validateAndHydrateState(raw) {
     fogMasked: isFogMasked,
     fogVisible: cleanFogVisible,
     fogLegalMoves: cleanFogMoves,
+    premoveMasked: isPremoveMasked,
     secretQueens: cleanSecretQueens,
     dice: cleanVariant === 'dice' ? cleanDiceObj(raw.dice) : null,
     schrodinger: cleanVariant === 'schrodinger' ? cleanSchrodingerObj(raw.schrodinger) : null

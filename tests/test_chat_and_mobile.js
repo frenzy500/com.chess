@@ -85,11 +85,12 @@ assert(
   'Desktop Dice mode player bars align cleanly over the shifted board'
 );
 
-for (const slug of ['standard', 'cannibal', 'crazyhouse', 'fog', 'secret', 'dice', 'schrodinger']) {
+for (const slug of ['standard', 'cannibal', 'crazyhouse', 'fog', 'secret', 'dice', 'schrodinger', 'premove']) {
   const html = fs.readFileSync(path.join(repoDir, 'invite', `${slug}.html`), 'utf8');
+  const expectedOgV = slug === 'premove' ? '20261202a' : '20261113g';
   assert(
-    html.includes(`content="https://frenzy500.github.io/com.chess/assets/og/${slug}.jpg?v=20261113g"`),
-    `invite/${slug}.html uses ?v=20261113g on OG/Twitter image URLs`
+    html.includes(`content="https://frenzy500.github.io/com.chess/assets/og/${slug}.jpg?v=${expectedOgV}"`),
+    `invite/${slug}.html uses ?v=${expectedOgV} on OG/Twitter image URLs`
   );
 }
 
@@ -391,7 +392,7 @@ function createNetworkHarness() {
       mobTabBtns.push(b);
     }
 
-    for (const v of ['standard', 'cannibal', 'crazyhouse', 'fog', 'secret', 'dice', 'schrodinger']) {
+    for (const v of ['standard', 'cannibal', 'crazyhouse', 'fog', 'secret', 'dice', 'schrodinger', 'premove']) {
       const b1 = makeFakeEl('button');
       b1.className = 'variant-btn';
       b1.dataset.variant = v;

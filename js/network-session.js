@@ -110,6 +110,10 @@ function startNewMatchAsHost(isRematch = false) {
   boardFlipped = net.myColor === 'b';
 
   premoveQueue = [];
+  premoveLocalPhase = 'play';
+  premoveLocalViewer = null;
+  premoveOutcomeNotice = '';
+  premovePendingMove = null;
   clearBoardTransientUI();
   initClockForNewMatch();
 
@@ -211,6 +215,39 @@ function handleHostIncomingData(data) {
     return;
   }
 
+  if (data.type === 'premove_pass') {
+    if (
+      gameState.status === 'playing' &&
+      getVariantDef(gameState).premoveChess &&
+      gameState.turn === guestColor &&
+      getAllLegalMoves(gameState, guestColor).length === 0
+    ) {
+      if (!commitHostClockTurn(guestColor)) {
+        reconcileInteractionAfterTurnChange();
+        playSound('gameEnd');
+        broadcastHostState();
+        renderAll();
+        return;
+      }
+      const prevState = gameState;
+      const wasAtLive = viewPly === prevState.moveHistory.length;
+      const passed = applyPremovePassTurn(gameState);
+      if (passed) {
+        gameState = passed;
+        if (gameState.status !== 'playing') {
+          clockState.running = false;
+        }
+        net.drawOfferedBy = null;
+        if (wasAtLive) viewPly = gameState.moveHistory.length;
+        playMoveFeedbackSound(prevState, gameState, false);
+        broadcastHostState();
+        reconcileInteractionAfterTurnChange();
+        renderAll();
+      }
+    }
+    return;
+  }
+
   if (data.type === 'move_request') {
     if (gameState.status !== 'playing') return;
     if (gameState.turn !== guestColor) {
@@ -267,7 +304,15 @@ function handleHostIncomingData(data) {
 
     if (wasAtLive) {
       viewPly = gameState.moveHistory.length;
-      queueSlideAnimationFromFrame(gameState.historyFrames[gameState.historyFrames.length - 1]);
+      const latestFrame = gameState.historyFrames[gameState.historyFrames.length - 1];
+      const hideBlindAnim =
+        getVariantDef(gameState).premoveChess && gameState.status === 'playing';
+      if (!hideBlindAnim && !latestFrame?.meta?.fizzled) {
+        queueSlideAnimationFromFrame(latestFrame);
+      }
+    }
+    if (getVariantDef(gameState).premoveChess && gameState.status !== 'playing') {
+      premoveOutcomeNotice = '';
     }
 
     playMoveFeedbackSound(prevState, gameState, false);
@@ -465,7 +510,10 @@ function handleGuestIncomingData(data) {
       newMoveCount + 1 > hydrated.historyFrames.length
     ) {
       const neededPrefix = newMoveCount + 1 - hydrated.historyFrames.length;
-      if (prevState.historyFrames.length >= neededPrefix) {
+      const safePrefixMax = prevState.premoveMasked
+        ? Math.max(0, prevState.historyFrames.length - 1)
+        : prevState.historyFrames.length;
+      if (safePrefixMax >= neededPrefix) {
         hydrated.historyFrames = prevState.historyFrames
           .slice(0, neededPrefix)
           .concat(hydrated.historyFrames);
@@ -503,18 +551,41 @@ function handleGuestIncomingData(data) {
     }
 
     net.pendingOptimisticPly = null;
+    premovePendingMove = null;
     gameState = hydrated;
     if (wasJoining) {
       viewPly = newMoveCount;
+      premoveOutcomeNotice = '';
     }
 
     // 3. New move(s) played on board (Opponent's move -> upgrade selection or fire next premove!)
     if (newMoveCount > prevMoveCount && !wasJoining) {
       const latestFrame = gameState.historyFrames[gameState.historyFrames.length - 1];
-      const moverWasMe = gameState.turn !== net.myColor;
+      const isPremoveVar = Boolean(getVariantDef(gameState).premoveChess);
+      const moverWasMe = isPremoveVar
+        ? latestFrame?.meta?.moverColor === net.myColor
+        : gameState.turn !== net.myColor;
+
+      if (isPremoveVar && gameState.premoveMasked) {
+        if (wasAtLive) viewPly = newMoveCount;
+        drag.justDroppedMove = false;
+        premoveOutcomeNotice = '';
+        playSound('moveOpponent');
+        reconcileInteractionAfterTurnChange();
+        renderAll();
+        return;
+      }
+
+      if (isPremoveVar) {
+        premoveOutcomeNotice = moverWasMe ? describePremoveOutcomeForMover(latestFrame) : '';
+      }
+
       if (wasAtLive) {
         viewPly = newMoveCount;
-        if (!moverWasMe || !drag.justDroppedMove) {
+        const allowAnim =
+          !latestFrame?.meta?.fizzled &&
+          (!moverWasMe || !drag.justDroppedMove || Boolean(latestFrame?.meta?.intercepted));
+        if (allowAnim) {
           queueSlideAnimationFromFrame(latestFrame);
         }
       }
@@ -630,6 +701,10 @@ function cleanupNetworkSession() {
   clockState.timed = false;
   clockState.running = false;
   premoveQueue = [];
+  premoveLocalPhase = 'play';
+  premoveLocalViewer = null;
+  premoveOutcomeNotice = '';
+  premovePendingMove = null;
   clearBoardTransientUI();
   closeChatEmojiPicker();
   closeLeaveConfirmModal();

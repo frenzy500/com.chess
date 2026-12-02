@@ -182,6 +182,12 @@
     color: var(--var-schrodinger-fg);
   }
 
+  .mobile-variant-pill[data-variant="premove"] {
+    background: var(--var-premove-bg);
+    border-color: var(--var-premove-border);
+    color: var(--var-premove-fg);
+  }
+
   .mobile-variant-pill .variant-glyph {
     width: 14px;
     height: 14px;

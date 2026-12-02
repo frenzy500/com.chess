@@ -53,6 +53,7 @@ const variants = [
   { slug: 'secret', nameMatch: 'Secret Queen' },
   { slug: 'dice', nameMatch: 'Dice Chess' },
   { slug: 'schrodinger', nameMatch: "Schrödinger's Chess" },
+  { slug: 'premove', nameMatch: 'Premove Chess' },
 ];
 
 for (const v of variants) {
@@ -66,7 +67,8 @@ for (const v of variants) {
   const htmlPath = path.join(repoDir, 'invite', `${v.slug}.html`);
   assert(fs.existsSync(htmlPath), `Missing ${htmlPath}`);
   const html = fs.readFileSync(htmlPath, 'utf8');
-  assert(html.includes(`<meta property="og:image" content="https://frenzy500.github.io/com.chess/assets/og/${v.slug}.jpg?v=20261113g">`), `${v.slug}.html points to its variant banner with cache-buster`);
+  const expectedOgV = v.slug === 'premove' ? '20261202a' : '20261113g';
+  assert(html.includes(`<meta property="og:image" content="https://frenzy500.github.io/com.chess/assets/og/${v.slug}.jpg?v=${expectedOgV}">`), `${v.slug}.html points to its variant banner with cache-buster`);
   assert(html.includes('<meta property="og:image:width" content="1200">'), `${v.slug}.html declares width=1200`);
   assert(html.includes('<meta property="og:image:height" content="630">'), `${v.slug}.html declares height=630`);
   assert(html.includes(`<meta property="og:url" content="https://frenzy500.github.io/com.chess/invite/${v.slug}.html">`), `${v.slug}.html declares canonical og:url`);

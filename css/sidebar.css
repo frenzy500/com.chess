@@ -66,6 +66,12 @@
   color: var(--var-schrodinger-fg);
 }
 
+.variant-icon-badge[data-variant="premove"] {
+  background: var(--var-premove-bg);
+  border-color: var(--var-premove-border);
+  color: var(--var-premove-fg);
+}
+
 .variant-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -216,6 +222,11 @@
 .variant-btn.active[data-variant="schrodinger"] {
   background: #172b2f;
   border-color: var(--var-schrodinger-fg);
+}
+
+.variant-btn.active[data-variant="premove"] {
+  background: #312318;
+  border-color: var(--var-premove-fg);
 }
 
 .variant-btn.active .variant-card-title {
@@ -753,6 +764,12 @@
   border-color: var(--var-schrodinger-border);
 }
 
+.variant-tag[data-variant="premove"] {
+  color: var(--var-premove-fg);
+  background: var(--var-premove-bg);
+  border-color: var(--var-premove-border);
+}
+
 .game-feedback {
   margin: 9px 0 0;
   font-size: 12px;
@@ -968,18 +985,14 @@
 
 .local-variant-bar {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 5px;
   margin-bottom: 7px;
 }
 
-/* 7 variants: 3 equal buttons per row + wide 7th card cleanly centered across row 3 */
+/* 8 variants: crisp symmetrical 2x4 grid */
 .local-variant-bar .local-variant-btn {
   grid-column: auto;
-}
-
-.local-variant-bar .local-variant-btn:last-child:nth-child(3n+1) {
-  grid-column: 1 / -1;
 }
 
 .local-variant-btn {
@@ -1044,6 +1057,10 @@
   color: var(--var-schrodinger-fg);
 }
 
+.local-variant-btn[data-variant="premove"] .variant-mini-glyph {
+  color: var(--var-premove-fg);
+}
+
 .local-variant-btn:hover {
   color: var(--text-main);
   border-color: #57544e;
@@ -1083,4 +1100,9 @@
 .local-variant-btn.active[data-variant="schrodinger"] {
   background: #172b2f;
   border-color: var(--var-schrodinger-fg);
+}
+
+.local-variant-btn.active[data-variant="premove"] {
+  background: #312318;
+  border-color: var(--var-premove-fg);
 }

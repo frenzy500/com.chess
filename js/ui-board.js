@@ -91,7 +91,11 @@ function renderBoard() {
         ? getDisplayedLegalMovesForSquare(gameState, selectedSq.r, selectedSq.c)
         : selectedLegalMoves;
     for (const m of visibleLegalMoves) {
-      legalMap.set(`${m.to.r},${m.to.c}`, Boolean(m.captureSq));
+      legalMap.set(`${m.to.r},${m.to.c}`, {
+        isCapture: Boolean(m.captureSq),
+        isSpeculative: Boolean(m.isSpeculative),
+        isSpeculativeRecapture: Boolean(m.isSpeculativeRecapture)
+      });
     }
   }
 
@@ -204,6 +208,19 @@ function renderBoard() {
         sqEl.classList.add('premove');
       }
 
+      if (
+        viewingLive &&
+        premovePendingMove &&
+        ((premovePendingMove.from &&
+          premovePendingMove.from.r === r &&
+          premovePendingMove.from.c === c) ||
+          (premovePendingMove.to &&
+            premovePendingMove.to.r === r &&
+            premovePendingMove.to.c === c))
+      ) {
+        sqEl.classList.add('premove-pending');
+      }
+
       if (checkedSquares.has(key)) {
         sqEl.classList.add('in-check');
       }
@@ -311,9 +328,16 @@ function renderBoard() {
 
       if (legalMap.has(key)) {
         sqEl.classList.add('legal-dest');
-        const isCaptureMove = legalMap.get(key) || Boolean(code);
+        const info = legalMap.get(key);
         const indicator = document.createElement('span');
-        indicator.className = isCaptureMove ? 'legal-ring' : 'legal-dot';
+        if (info.isSpeculativeRecapture) {
+          indicator.className = 'legal-ring speculative-ring';
+        } else if (info.isSpeculative) {
+          indicator.className = 'legal-dot speculative-dot';
+        } else {
+          const isCaptureMove = info.isCapture || Boolean(code);
+          indicator.className = isCaptureMove ? 'legal-ring' : 'legal-dot';
+        }
         sqEl.appendChild(indicator);
       } else if (premoveTargetSet.has(key)) {
         sqEl.classList.add('legal-dest');
@@ -706,7 +730,30 @@ function renderStatusAndControls() {
     statusText = 'Secret Queen Setup: choose your hidden Queen pawn!';
   } else if (gameState.status === 'playing') {
     const sideLabel = gameState.turn === 'w' ? 'White' : 'Black';
-    if (net.mode === 'online') {
+    if (vDef.premoveChess) {
+      if (net.mode === 'online') {
+        if (premovePendingMove) {
+          statusText = 'Locking in move...';
+        } else if (gameState.turn === net.myColor) {
+          statusText =
+            gameState.moveHistory.length > 0
+              ? `Your turn (${sideLabel}) • Opponent's move hidden`
+              : `Your turn (${sideLabel}) • Lock in Move 1`;
+        } else {
+          statusText = `Opponent's turn (${sideLabel})`;
+        }
+      } else if (premoveLocalPhase === 'review') {
+        const moverLabel = premoveLocalViewer === 'w' ? 'White' : 'Black';
+        statusText = `${moverLabel} moved • Pass to ${sideLabel}`;
+      } else if (premoveLocalPhase === 'handoff') {
+        statusText = `${sideLabel}'s turn • Tap to reveal board`;
+      } else {
+        statusText =
+          gameState.moveHistory.length > 0
+            ? `${sideLabel} to move • Opponent's move hidden`
+            : `${sideLabel} to move • Lock in Move 1`;
+      }
+    } else if (net.mode === 'online') {
       const turnText = gameState.turn === net.myColor ? 'Your turn' : "Opponent's turn";
       statusText = `${turnText} (${sideLabel})`;
       if (premoveQueue.length === 1) {
@@ -828,16 +875,18 @@ function renderStatusAndControls() {
     }
   }
 
-  // Replay Navigation Buttons (supported in live Fog of War too with each turn's fog preserved!)
+  // Replay Navigation Buttons (supported in live Fog of War & Premove Chess with privacy preserved!)
   const totalPlies = gameState.moveHistory.length;
   const minReplayPly = getReplayMinPly();
-  dom.navFirstBtn.disabled = viewPly <= minReplayPly;
-  dom.navPrevBtn.disabled = viewPly <= minReplayPly;
+  const blindBlockedBack =
+    isPremoveBlindTurnNow() && viewPly === totalPlies && totalPlies - 1 <= minReplayPly;
+  dom.navFirstBtn.disabled = viewPly <= minReplayPly || blindBlockedBack;
+  dom.navPrevBtn.disabled = viewPly <= minReplayPly || blindBlockedBack;
   dom.navNextBtn.disabled = viewPly >= totalPlies;
   dom.navLastBtn.disabled = viewPly >= totalPlies;
   dom.navLastBtn.classList.toggle('live-behind', viewPly < totalPlies);
 
-  if (dom.mobPrevBtn) dom.mobPrevBtn.disabled = viewPly <= minReplayPly;
+  if (dom.mobPrevBtn) dom.mobPrevBtn.disabled = viewPly <= minReplayPly || blindBlockedBack;
   if (dom.mobNextBtn) dom.mobNextBtn.disabled = viewPly >= totalPlies;
   if (dom.mobLocalActions) dom.mobLocalActions.classList.toggle('hidden', net.mode !== 'local');
   if (dom.mobWaitingActions) dom.mobWaitingActions.classList.toggle('hidden', net.mode !== 'waiting');
@@ -934,6 +983,9 @@ function renderMoveHistory() {
 
   const fogActive = isFogActiveNow();
   const viewerColor = getFogViewerColor();
+  const premoveBlind = isPremoveBlindTurnNow();
+  const activeDisplayPly =
+    premoveBlind && viewPly === moves.length ? Math.max(0, moves.length - 1) : viewPly;
   const minReplayPly = getReplayMinPly();
 
   const frag = document.createDocumentFragment();
@@ -946,20 +998,34 @@ function renderMoveHistory() {
     num.textContent = `${Math.floor(i / 2) + 1}.`;
 
     const wPly = i + 1;
+    const wIsBlindHidden = premoveBlind && i === moves.length - 1;
+    const wText = wIsBlindHidden ? '?' : fogActive && viewerColor !== 'w' ? '?' : moves[i];
     const wMove = document.createElement('span');
-    wMove.className = 'move-san' + (viewPly === wPly ? ' active-ply' : '');
-    wMove.textContent = fogActive && viewerColor !== 'w' ? '?' : moves[i];
-    if (wPly >= minReplayPly) {
-      wMove.addEventListener('click', () => stepHistoryTo(wPly));
+    wMove.className =
+      'move-san' +
+      (activeDisplayPly === wPly && !wIsBlindHidden ? ' active-ply' : '') +
+      (wIsBlindHidden ? ' move-hidden' : wText === 'Fizzled' ? ' move-fizzled' : '');
+    wMove.textContent = wText;
+    if (!wIsBlindHidden && wPly >= minReplayPly) {
+      wMove.addEventListener('click', () =>
+        stepHistoryTo(premoveBlind && wPly === moves.length - 1 ? moves.length : wPly)
+      );
     }
 
     const bPly = i + 2;
     const bMove = document.createElement('span');
     if (moves[i + 1]) {
-      bMove.className = 'move-san' + (viewPly === bPly ? ' active-ply' : '');
-      bMove.textContent = fogActive && viewerColor !== 'b' ? '?' : moves[i + 1];
-      if (bPly >= minReplayPly) {
-        bMove.addEventListener('click', () => stepHistoryTo(bPly));
+      const bIsBlindHidden = premoveBlind && i + 1 === moves.length - 1;
+      const bText = bIsBlindHidden ? '?' : fogActive && viewerColor !== 'b' ? '?' : moves[i + 1];
+      bMove.className =
+        'move-san' +
+        (activeDisplayPly === bPly && !bIsBlindHidden ? ' active-ply' : '') +
+        (bIsBlindHidden ? ' move-hidden' : bText === 'Fizzled' ? ' move-fizzled' : '');
+      bMove.textContent = bText;
+      if (!bIsBlindHidden && bPly >= minReplayPly) {
+        bMove.addEventListener('click', () =>
+          stepHistoryTo(premoveBlind && bPly === moves.length - 1 ? moves.length : bPly)
+        );
       }
     } else {
       bMove.className = 'move-san empty';
@@ -979,11 +1045,89 @@ function renderMoveHistory() {
   }
 }
 
+function renderPremoveChessUI() {
+  const isPremoveVar = Boolean(getVariantDef(gameState).premoveChess);
+  const inMatchView =
+    isPremoveVar &&
+    net.mode !== 'setup' &&
+    net.mode !== 'waiting' &&
+    net.mode !== 'joining' &&
+    net.mode !== 'editor';
+
+  const showCurtain = Boolean(
+    inMatchView &&
+      gameState.status === 'playing' &&
+      net.mode === 'local' &&
+      premoveLocalPhase === 'handoff'
+  );
+  if (dom.premovePrivacyOverlay) {
+    dom.premovePrivacyOverlay.classList.toggle('hidden', !showCurtain);
+  }
+  if (showCurtain && dom.premovePrivacyTitle) {
+    dom.premovePrivacyTitle.textContent = gameState.turn === 'w' ? "White's Turn" : "Black's Turn";
+  }
+
+  if (!dom.premoveActionBar) return;
+
+  const isLocalReview = Boolean(
+    inMatchView &&
+      gameState.status === 'playing' &&
+      net.mode === 'local' &&
+      premoveLocalPhase === 'review'
+  );
+  const canActNow = Boolean(
+    inMatchView &&
+      gameState.status === 'playing' &&
+      !opponentDisconnected &&
+      (net.mode === 'local'
+        ? premoveLocalPhase === 'play'
+        : gameState.turn === net.myColor && !premovePendingMove)
+  );
+  const hasNoLegalMoves = Boolean(canActNow && getAllLegalMoves(gameState, gameState.turn).length === 0);
+  const showNotice = Boolean(inMatchView && premoveOutcomeNotice && !showCurtain);
+
+  const visible = isLocalReview || hasNoLegalMoves || showNotice;
+  dom.premoveActionBar.classList.toggle('hidden', !visible);
+  if (!visible) return;
+
+  dom.premoveActionBar.classList.toggle(
+    'is-fizzle',
+    Boolean(showNotice && premoveOutcomeNotice.toLowerCase().includes('fizzle'))
+  );
+  dom.premoveActionBar.classList.toggle(
+    'is-intercept',
+    Boolean(showNotice && premoveOutcomeNotice.toLowerCase().includes('intercept'))
+  );
+
+  if (dom.premoveActionText) {
+    if (hasNoLegalMoves) {
+      dom.premoveActionText.textContent = 'No legal premoves available.';
+    } else if (showNotice) {
+      dom.premoveActionText.textContent = premoveOutcomeNotice;
+    } else if (isLocalReview) {
+      dom.premoveActionText.textContent = 'Move locked in.';
+    } else {
+      dom.premoveActionText.textContent = '';
+    }
+  }
+  if (dom.premovePassTurnBtn) {
+    dom.premovePassTurnBtn.classList.toggle('hidden', !hasNoLegalMoves);
+  }
+  if (dom.premoveHandoffBtn) {
+    dom.premoveHandoffBtn.classList.toggle('hidden', !isLocalReview);
+    if (isLocalReview) {
+      dom.premoveHandoffBtn.textContent =
+        gameState.turn === 'w' ? 'Pass to White' : 'Pass to Black';
+    }
+  }
+}
+
 function renderAll() {
   if (typeof document === 'undefined') return;
   renderBoard();
   renderDiceBar();
   if (typeof renderSchrodingerBar === 'function') renderSchrodingerBar();
+  renderPremoveChessUI();
   renderPlayerBars();
   renderStatusAndControls();
   renderMoveHistory();
@@ -994,7 +1138,15 @@ function renderAll() {
 function stepHistoryTo(targetPly) {
   const maxPly = gameState.moveHistory.length;
   const minPly = getReplayMinPly();
-  const clamped = Math.max(minPly, Math.min(maxPly, targetPly));
+  let adjusted = targetPly;
+  if (isPremoveBlindTurnNow() && maxPly > 0 && adjusted === maxPly - 1) {
+    if (adjusted < viewPly) {
+      adjusted = maxPly >= 2 ? maxPly - 2 : maxPly;
+    } else if (adjusted > viewPly) {
+      adjusted = maxPly;
+    }
+  }
+  const clamped = Math.max(minPly, Math.min(maxPly, adjusted));
   if (clamped === viewPly) return;
 
   const delta = clamped - viewPly;
@@ -1007,9 +1159,11 @@ function stepHistoryTo(targetPly) {
   const fogActive = isFogActiveNow();
   const viewerColor = getFogViewerColor();
 
-  if (delta === 1) {
-    const frame = getFrameForPly(clamped);
-    if (frame?.meta?.isPass) {
+  if (delta >= 1 && (delta === 1 || (isPremoveBlindTurnNow() && clamped === maxPly && prevPly === maxPly - 2))) {
+    const frame = getFrameForPly(isPremoveBlindTurnNow() && clamped === maxPly ? maxPly - 1 : clamped);
+    if (frame?.meta?.fizzled) {
+      playSound('fizzle');
+    } else if (frame?.meta?.isPass) {
       playSound('turnPass');
     } else {
       queueSlideAnimationFromFrame(frame, false);
@@ -1029,9 +1183,11 @@ function stepHistoryTo(targetPly) {
         playSound('moveSelf');
       }
     }
-  } else if (delta === -1) {
-    const undoneFrame = getFrameForPly(prevPly);
-    if (undoneFrame?.meta?.isPass) {
+  } else if (delta <= -1 && (delta === -1 || (isPremoveBlindTurnNow() && prevPly === maxPly && clamped === maxPly - 2))) {
+    const undoneFrame = getFrameForPly(isPremoveBlindTurnNow() && prevPly === maxPly ? maxPly - 1 : prevPly);
+    if (undoneFrame?.meta?.fizzled) {
+      playSound('fizzle');
+    } else if (undoneFrame?.meta?.isPass) {
       playSound('turnPass');
     } else {
       queueSlideAnimationFromFrame(undoneFrame, true);
@@ -1084,13 +1240,26 @@ function buildPGNString() {
 
   const fogActive = isFogActiveNow();
   const viewerColor = getFogViewerColor();
+  const premoveBlind = isPremoveBlindTurnNow();
+  const lastIdx = gameState.moveHistory.length - 1;
 
   const moveTokens = [];
   for (let i = 0; i < gameState.moveHistory.length; i += 2) {
     const moveNo = Math.floor(i / 2) + 1;
-    const w = fogActive && viewerColor !== 'w' ? '?' : gameState.moveHistory[i];
+    const w =
+      premoveBlind && i === lastIdx
+        ? '?'
+        : fogActive && viewerColor !== 'w'
+          ? '?'
+          : gameState.moveHistory[i];
     const bRaw = gameState.moveHistory[i + 1];
-    const b = bRaw ? (fogActive && viewerColor !== 'b' ? '?' : bRaw) : null;
+    const b = bRaw
+      ? premoveBlind && i + 1 === lastIdx
+        ? '?'
+        : fogActive && viewerColor !== 'b'
+          ? '?'
+          : bRaw
+      : null;
     moveTokens.push(b ? `${moveNo}. ${w} ${b}` : `${moveNo}. ${w}`);
   }
   if (result !== '*' || moveTokens.length > 0) {

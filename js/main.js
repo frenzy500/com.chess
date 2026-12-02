@@ -215,6 +215,14 @@ function cacheDom() {
 
   dom.schrodingerBar = document.getElementById('schrodinger-bar');
   dom.schrodingerSides = document.getElementById('schrodinger-sides');
+
+  dom.premovePrivacyOverlay = document.getElementById('premove-privacy-overlay');
+  dom.premovePrivacyTitle = document.getElementById('premove-privacy-title');
+  dom.premoveRevealBtn = document.getElementById('premove-reveal-btn');
+  dom.premoveActionBar = document.getElementById('premove-action-bar');
+  dom.premoveActionText = document.getElementById('premove-action-text');
+  dom.premovePassTurnBtn = document.getElementById('premove-pass-turn-btn');
+  dom.premoveHandoffBtn = document.getElementById('premove-handoff-btn');
 }
 
 function initUI() {
@@ -885,6 +893,16 @@ function initUI() {
     dom.diceSkipBtn.addEventListener('click', () => executeDicePassTurn());
   }
 
+  if (dom.premovePassTurnBtn) {
+    dom.premovePassTurnBtn.addEventListener('click', () => executePremovePassTurn());
+  }
+  if (dom.premoveHandoffBtn) {
+    dom.premoveHandoffBtn.addEventListener('click', () => advancePremoveLocalPhase('handoff'));
+  }
+  if (dom.premoveRevealBtn) {
+    dom.premoveRevealBtn.addEventListener('click', () => advancePremoveLocalPhase('play'));
+  }
+
   // P2P Chat & Chess Classification Badge / Emoji Picker + Leave Confirmation Modal
   renderChatEmojiPicker();
   if (dom.chatForm) {
@@ -1046,6 +1064,16 @@ if (typeof module !== 'undefined' && module.exports) {
     isSchrodingerSideFeasible,
     canSchrodingerPieceMoveAs,
     canCornerCastleInSchrodinger,
-    getSchrodingerHintForSquare
+    getSchrodingerHintForSquare,
+    isPremoveChessState,
+    getPremoveVisiblePly,
+    getPremoveFrameAtPly,
+    getPremoveVisibleState,
+    getPremoveChessLegalMovesForSquare,
+    resolvePremoveMoveOnActualBoard,
+    applyPremoveChessMove,
+    applyPremovePassTurn,
+    describePremoveOutcomeForMover,
+    advancePremoveLocalPhase
   };
 }

@@ -190,6 +190,12 @@ let diceAudioSettleTimer = null;
 let diceAutoRollEnabled = false;
 let lastRenderedDiceKey = '';
 
+let premoveLocalPhase = 'play'; // 'play' | 'review' | 'handoff' (Local pass-and-play privacy)
+let premoveLocalViewer = null;  // 'w' | 'b' | null
+let premoveOutcomeNotice = '';
+let premovePendingMove = null;
+let premoveAutoPassTimer = null;
+
 // --- Variant-Safe Multi-Premove Projection, Promotion & Seamless Turn Transitions ---
 
 const MAX_PREMOVE_QUEUE = 32;

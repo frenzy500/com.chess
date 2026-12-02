@@ -240,6 +240,14 @@ function makeHistoryFrame(state, meta = null) {
   return {
     board: cloneBoard(state.board),
     turn: state.turn,
+    castling: state.castling
+      ? {
+          wK: Boolean(state.castling.wK),
+          wQ: Boolean(state.castling.wQ),
+          bK: Boolean(state.castling.bK),
+          bQ: Boolean(state.castling.bQ)
+        }
+      : { wK: false, wQ: false, bK: false, bQ: false },
     inCheck: Boolean(state.inCheck),
     lastMove: cloneLastMove(state.lastMove),
     captured: { w: state.captured.w.slice(), b: state.captured.b.slice() },
@@ -309,6 +317,7 @@ function createInitialState(variant = 'standard', options = {}) {
     fogMasked: false,
     fogVisible: null,
     fogLegalMoves: null,
+    premoveMasked: false,
     secretQueens:
       cleanVariant === 'secret'
         ? {
@@ -411,6 +420,7 @@ function createCustomState(config = {}) {
     fogMasked: false,
     fogVisible: null,
     fogLegalMoves: null,
+    premoveMasked: false,
     secretQueens,
     dice: null,
     schrodinger:
@@ -440,7 +450,9 @@ function createCustomState(config = {}) {
     } else {
       const legalMoves = getAllLegalMoves(state);
       if (legalMoves.length === 0) {
-        if (cleanVariant === 'schrodinger') {
+        if (cleanVariant === 'premove') {
+          // 0 legal premoves triggers auto-fizzle/pass rather than stalemate
+        } else if (cleanVariant === 'schrodinger') {
           state.status = 'no_moves';
           state.winner = turn === 'w' ? 'b' : 'w';
         } else if (state.inCheck) {
@@ -484,6 +496,14 @@ function cloneState(state) {
     historyFrames: (state.historyFrames || []).map((f) => ({
       board: cloneBoard(f.board),
       turn: f.turn,
+      castling: f.castling
+        ? {
+            wK: Boolean(f.castling.wK),
+            wQ: Boolean(f.castling.wQ),
+            bK: Boolean(f.castling.bK),
+            bQ: Boolean(f.castling.bQ)
+          }
+        : null,
       inCheck: f.inCheck,
       lastMove: cloneLastMove(f.lastMove),
       captured: { w: f.captured.w.slice(), b: f.captured.b.slice() },
@@ -523,6 +543,7 @@ function cloneState(state) {
     fogMasked: Boolean(state.fogMasked),
     fogVisible: Array.isArray(state.fogVisible) ? state.fogVisible.slice() : null,
     fogLegalMoves: Array.isArray(state.fogLegalMoves) ? state.fogLegalMoves.slice() : null,
+    premoveMasked: Boolean(state.premoveMasked),
     secretQueens: state.secretQueens
       ? {
           w: state.secretQueens.w
@@ -1242,10 +1263,13 @@ function executeMoveOnBoard(state, move, moverColorOverride = null) {
 
 function getLegalMovesForSquare(state, r, c) {
   if (state.status !== 'playing') return [];
+  const vDef = getVariantDef(state);
+  if (vDef.premoveChess) {
+    return getPremoveChessLegalMovesForSquare(state, r, c, state.turn);
+  }
   const code = state.board[r][c];
   if (!code) return [];
 
-  const vDef = getVariantDef(state);
   const pieceColor = getPieceColor(code);
   const pieceType = getPieceType(code);
   if (vDef.diceChess) {
@@ -1367,10 +1391,15 @@ function getAllLegalMoves(state, color = state.turn) {
     tempState.dice.isDoubles
   );
 
+  const isPremoveVariant = Boolean(getVariantDef(tempState).premoveChess);
+  const scanBoard = isPremoveVariant
+    ? getPremoveVisibleState(tempState, color).board
+    : tempState.board;
+
   const all = [];
   for (let r = 0; r < BOARD_SIZE; r++) {
     for (let c = 0; c < BOARD_SIZE; c++) {
-      const sqColor = getPieceColor(tempState.board[r][c]);
+      const sqColor = getPieceColor(scanBoard[r][c]);
       if (sqColor === color || (isDiceWild && sqColor !== null)) {
         all.push(...getLegalMovesForSquare(tempState, r, c));
       }
@@ -1559,6 +1588,9 @@ function formatMoveSAN(prevState, move, nextState) {
 }
 
 function applyMove(state, move, options = {}) {
+  if (getVariantDef(state).premoveChess) {
+    return applyPremoveChessMove(state, move);
+  }
   const next = cloneState(state);
   const vDef = getVariantDef(next);
   const promoSet = new Set(next.promoted || []);

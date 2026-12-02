@@ -148,6 +148,11 @@ function playSound(kind) {
     case 'turnPass':
       playWoodTap(ctx, t, 200, 920, 0.14, 0.03);
       break;
+    case 'fizzle':
+      playWoodTap(ctx, t, 112, 480, 0.2, 0.055);
+      playToneNote(ctx, t + 0.015, 220, 0.09, 0.12, 'triangle');
+      playToneNote(ctx, t + 0.09, 174.61, 0.08, 0.14, 'triangle');
+      break;
     case 'chat':
       playToneNote(ctx, t, 587.33, 0.08, 0.09, 'sine');
       playToneNote(ctx, t + 0.06, 783.99, 0.09, 0.13, 'triangle');
@@ -166,6 +171,28 @@ function playMoveFeedbackSound(prevState, nextState, isMyMove) {
   const meta = lastFrame?.meta;
   if (meta?.isPass) {
     playSound('turnPass');
+    return;
+  }
+
+  if (getVariantDef(nextState).premoveChess) {
+    if (!isMyMove) {
+      // Never leak capture/castle/promote/fizzle audio on an opponent's hidden move
+      playSound('moveOpponent');
+      return;
+    }
+    if (meta?.fizzled) {
+      playSound('fizzle');
+      return;
+    }
+    if (meta?.promotion) {
+      playSound('promote');
+    } else if (meta?.castleSide) {
+      playSound('castle');
+    } else if (meta?.isCapture) {
+      playSound('capture');
+    } else {
+      playSound('moveSelf');
+    }
     return;
   }
 

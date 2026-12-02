@@ -99,6 +99,16 @@ const VARIANT_DEFS = {
     fogOfWar: false,
     royalCaptureWins: true,
     schrodinger: true
+  },
+  premove: {
+    name: 'Premove Chess',
+    shortName: 'Premove',
+    description: "Every move is played blind to your opponent's latest reply. Speculative pawn captures & recaptures allowed; sliders stop & capture on intercept; capture the King to win!",
+    allowSelfCapture: false,
+    allowDrops: false,
+    fogOfWar: false,
+    royalCaptureWins: true,
+    premoveChess: true
   }
 };
 

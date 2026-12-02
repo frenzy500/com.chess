@@ -65,6 +65,10 @@
   --var-schrodinger-border: #2f6c78;
   --var-schrodinger-fg: #5de0e6;
 
+  --var-premove-bg: #3f2b1c;
+  --var-premove-border: #764c2a;
+  --var-premove-fg: #f3a15f;
+
   --board-size: min(75vh, calc(100vw - 410px), 660px);
 }
 
