@@ -7,13 +7,13 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <title>Chess — Instant Multiplayer Chess</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23739552'/%3E%3Crect x='4' y='4' width='12' height='12' rx='1' fill='%23ebecd0'/%3E%3Crect x='16' y='16' width='12' height='12' rx='1' fill='%23ebecd0'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/base.css?v=20261205a">
-  <link rel="stylesheet" href="css/board.css?v=20261205a">
-  <link rel="stylesheet" href="css/sidebar.css?v=20261205a">
-  <link rel="stylesheet" href="css/chat.css?v=20261205a">
-  <link rel="stylesheet" href="css/editor.css?v=20261205a">
-  <link rel="stylesheet" href="css/analysis.css?v=20261205a">
-  <link rel="stylesheet" href="css/responsive.css?v=20261205a">
+  <link rel="stylesheet" href="css/base.css?v=20261205b">
+  <link rel="stylesheet" href="css/board.css?v=20261205b">
+  <link rel="stylesheet" href="css/sidebar.css?v=20261205b">
+  <link rel="stylesheet" href="css/chat.css?v=20261205b">
+  <link rel="stylesheet" href="css/editor.css?v=20261205b">
+  <link rel="stylesheet" href="css/analysis.css?v=20261205b">
+  <link rel="stylesheet" href="css/responsive.css?v=20261205b">
 </head>
 <body>
   <!-- Inline Vector Icon Sprite (Font Awesome 6 Free Solid CC-BY-4.0 & Game-Icons CC-BY-3.0) -->
@@ -145,37 +145,39 @@
       </div>
 
       <div class="board-stage" id="board-stage">
-        <div class="board-shell" id="board-shell">
-          <!-- Live Engine Evaluation Bar (Shown in Analysis Mode) -->
+        <div class="board-eval-frame" id="board-eval-frame">
+          <!-- Live Engine Evaluation Bar (Shown in Analysis Mode, outside board-shell so never clipped) -->
           <div class="eval-bar-wrap hidden" id="eval-bar-wrap" aria-label="Position evaluation">
             <div class="eval-bar-white" id="eval-bar-white"></div>
             <span class="eval-bar-score eval-bar-score-top" id="eval-bar-score-top"></span>
             <span class="eval-bar-score eval-bar-score-bottom" id="eval-bar-score-bottom">0.0</span>
           </div>
 
-          <div class="board" id="board" role="grid" aria-label="Chessboard"></div>
+          <div class="board-shell" id="board-shell">
+            <div class="board" id="board" role="grid" aria-label="Chessboard"></div>
 
-          <!-- SVG Overlay for Right-Click Tactical Arrows -->
-          <svg
-            class="board-arrows"
-            id="board-arrows"
-            viewBox="0 0 800 800"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-          ></svg>
+            <!-- SVG Overlay for Right-Click Tactical Arrows -->
+            <svg
+              class="board-arrows"
+              id="board-arrows"
+              viewBox="0 0 800 800"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            ></svg>
 
-          <!-- Pawn Promotion Chooser -->
-          <div class="promotion-backdrop hidden" id="promotion-backdrop">
-            <div class="promotion-menu" id="promotion-menu" role="dialog" aria-label="Choose promotion piece"></div>
-          </div>
+            <!-- Pawn Promotion Chooser -->
+            <div class="promotion-backdrop hidden" id="promotion-backdrop">
+              <div class="promotion-menu" id="promotion-menu" role="dialog" aria-label="Choose promotion piece"></div>
+            </div>
 
-          <!-- Premove Chess Local Pass-and-Play Privacy Curtain -->
-          <div class="premove-privacy-overlay hidden" id="premove-privacy-overlay" role="dialog" aria-label="Switch local player">
-            <div class="premove-privacy-card">
-              <svg class="premove-privacy-glyph" width="28" height="28" aria-hidden="true"><use href="#icon-variant-premove"></use></svg>
-              <div class="premove-privacy-title" id="premove-privacy-title">Black's Turn</div>
-              <div class="premove-privacy-sub">Opponent's latest move stays hidden until you move.</div>
-              <button type="button" class="btn btn-primary" id="premove-reveal-btn">Show My Board</button>
+            <!-- Premove Chess Local Pass-and-Play Privacy Curtain -->
+            <div class="premove-privacy-overlay hidden" id="premove-privacy-overlay" role="dialog" aria-label="Switch local player">
+              <div class="premove-privacy-card">
+                <svg class="premove-privacy-glyph" width="28" height="28" aria-hidden="true"><use href="#icon-variant-premove"></use></svg>
+                <div class="premove-privacy-title" id="premove-privacy-title">Black's Turn</div>
+                <div class="premove-privacy-sub">Opponent's latest move stays hidden until you move.</div>
+                <button type="button" class="btn btn-primary" id="premove-reveal-btn">Show My Board</button>
+              </div>
             </div>
           </div>
         </div>
@@ -512,7 +514,7 @@
               <span class="variant-icon-badge" data-variant="schrodinger" aria-hidden="true">
                 <svg class="variant-glyph"><use href="#icon-variant-schrodinger"></use></svg>
               </span>
-              <span class="variant-card-title">Schr&ouml;dinger's Chess</span>
+              <span class="variant-card-title">Schr&ouml;dinger</span>
               <span class="variant-info-dot" data-variant-info="schrodinger" role="button" tabindex="0" aria-label="About Schr&ouml;dinger's Chess rules">i</span>
             </button>
 
@@ -520,7 +522,7 @@
               <span class="variant-icon-badge" data-variant="premove" aria-hidden="true">
                 <svg class="variant-glyph"><use href="#icon-variant-premove"></use></svg>
               </span>
-              <span class="variant-card-title">Premove Chess</span>
+              <span class="variant-card-title">Premove</span>
               <span class="variant-info-dot" data-variant-info="premove" role="button" tabindex="0" aria-label="About Premove Chess rules">i</span>
             </button>
           </div>
@@ -1159,27 +1161,27 @@
     src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"
     onerror="var s=document.createElement('script');s.src='https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';document.head.appendChild(s);"
   ></script>
-  <script src="js/variants.js?v=20261205a"></script>
-  <script src="js/schrodinger.js?v=20261205a"></script>
-  <script src="js/premove-chess.js?v=20261205a"></script>
-  <script src="js/engine.js?v=20261205a"></script>
-  <script src="js/bot-search.js?v=20261205a"></script>
-  <script src="js/pgn-import.js?v=20261205a"></script>
-  <script src="js/audio.js?v=20261205a"></script>
-  <script src="js/pieces.js?v=20261205a"></script>
-  <script src="js/state.js?v=20261205a"></script>
-  <script src="js/network-codec.js?v=20261205a"></script>
-  <script src="js/network-transport.js?v=20261205a"></script>
-  <script src="js/network-session.js?v=20261205a"></script>
-  <script src="js/ui-premoves.js?v=20261205a"></script>
-  <script src="js/ui-input.js?v=20261205a"></script>
-  <script src="js/ui-board.js?v=20261205a"></script>
-  <script src="js/ui-dice.js?v=20261205a"></script>
-  <script src="js/ui-schrodinger.js?v=20261205a"></script>
-  <script src="js/ui-chat.js?v=20261205a"></script>
-  <script src="js/ui-panels.js?v=20261205a"></script>
-  <script src="js/bot-controller.js?v=20261205a"></script>
-  <script src="js/analysis-controller.js?v=20261205a"></script>
-  <script src="js/main.js?v=20261205a"></script>
+  <script src="js/variants.js?v=20261205b"></script>
+  <script src="js/schrodinger.js?v=20261205b"></script>
+  <script src="js/premove-chess.js?v=20261205b"></script>
+  <script src="js/engine.js?v=20261205b"></script>
+  <script src="js/bot-search.js?v=20261205b"></script>
+  <script src="js/pgn-import.js?v=20261205b"></script>
+  <script src="js/audio.js?v=20261205b"></script>
+  <script src="js/pieces.js?v=20261205b"></script>
+  <script src="js/state.js?v=20261205b"></script>
+  <script src="js/network-codec.js?v=20261205b"></script>
+  <script src="js/network-transport.js?v=20261205b"></script>
+  <script src="js/network-session.js?v=20261205b"></script>
+  <script src="js/ui-premoves.js?v=20261205b"></script>
+  <script src="js/ui-input.js?v=20261205b"></script>
+  <script src="js/ui-board.js?v=20261205b"></script>
+  <script src="js/ui-dice.js?v=20261205b"></script>
+  <script src="js/ui-schrodinger.js?v=20261205b"></script>
+  <script src="js/ui-chat.js?v=20261205b"></script>
+  <script src="js/ui-panels.js?v=20261205b"></script>
+  <script src="js/bot-controller.js?v=20261205b"></script>
+  <script src="js/analysis-controller.js?v=20261205b"></script>
+  <script src="js/main.js?v=20261205b"></script>
 </body>
 </html>

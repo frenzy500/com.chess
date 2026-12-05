@@ -5,6 +5,7 @@
  * ============================================================================ */
 
 :root {
+  color-scheme: dark;
   --bg-page: #302e2b;
   --bg-panel: #262522;
   --bg-panel-inset: #1f1e1b;
@@ -91,6 +92,41 @@ body[data-theme="slate"] {
 *::after {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
+}
+
+@supports (-moz-appearance: none) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  }
+}
+
+*::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 html,

@@ -6,7 +6,7 @@ const vm = require('vm');
 const assert = require('assert');
 
 const REPO_DIR = path.resolve(__dirname, '..');
-const EXPECTED_ASSET_VERSION = '20261205a';
+const EXPECTED_ASSET_VERSION = '20261205b';
 
 function extractOrderedAssets(html) {
   const cssMatches = [...html.matchAll(/<link\s+rel="stylesheet"\s+href="(css\/[^"?]+\.css)(?:\?v=([^"]+))?"/g)];

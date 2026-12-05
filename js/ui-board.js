@@ -654,7 +654,12 @@ function renderStatusAndControls() {
         : gameState.variant || 'standard';
   const pillVDef = getVariantDef(activeVariantKey);
 
-  dom.modeBadge.classList.remove('online', 'bot');
+  dom.modeBadge.classList.remove('online', 'bot', 'analysis');
+  if (dom.sidebar) {
+    const isFullscreenSetup =
+      net.mode === 'setup' || net.mode === 'bot_setup' || net.mode === 'editor';
+    dom.sidebar.classList.toggle('mode-fullscreen-panel', isFullscreenSetup);
+  }
   if (net.mode === 'online') {
     dom.modeBadge.textContent = opponentDisconnected ? 'Offline' : 'Online';
     dom.modeBadge.classList.toggle('online', !opponentDisconnected);
@@ -692,7 +697,9 @@ function renderStatusAndControls() {
     if (dom.mobileModeBadge) dom.mobileModeBadge.textContent = 'Editor';
     syncEditorPanelUI();
   } else {
-    dom.modeBadge.textContent = 'Local';
+    const inAnalysis = typeof analysisState !== 'undefined' && analysisState.enabled;
+    dom.modeBadge.textContent = inAnalysis ? 'Analysis' : 'Local';
+    dom.modeBadge.classList.toggle('analysis', inAnalysis);
   }
 
   if (dom.mobileModeBadge) {

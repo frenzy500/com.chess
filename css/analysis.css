@@ -1,21 +1,25 @@
-/* Live Evaluation Bar, Analysis Engine Panel, Game Review & PGN/FEN Import Modal */
+/* Live Evaluation Bar, Analysis Engine Panel, Contextual Sidebar Views & PGN/FEN Modal */
 
-.board-shell {
-  position: relative;
+/* Flex frame pairing the Evaluation Bar right beside .board-shell (never clipped by overflow:hidden) */
+.board-eval-frame {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  width: auto;
+  flex-shrink: 0;
 }
 
-/* Vertical Evaluation Bar docked snugly to the left of the board on desktop */
+/* Vertical Evaluation Bar docked cleanly to the left of the chessboard on desktop */
 .eval-bar-wrap {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -30px;
-  width: 22px;
+  position: relative;
+  width: 24px;
+  height: var(--board-size);
+  flex-shrink: 0;
   border-radius: 5px;
   overflow: hidden;
   background: #232220;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.32);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -30,7 +34,7 @@
 .eval-bar-white {
   width: 100%;
   height: 50%;
-  background: linear-gradient(180deg, #f5f5ef 0%, #e5e5dc 100%);
+  background: linear-gradient(180deg, #f4f4ee 0%, #e4e4db 100%);
   transition: height 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -43,7 +47,7 @@
   font-weight: 800;
   letter-spacing: -0.02em;
   line-height: 1;
-  padding: 4px 1px;
+  padding: 5px 1px;
   user-select: none;
 }
 
@@ -65,39 +69,97 @@
   color: #f0efe8;
 }
 
-/* Idle Analysis & Import Quick Row */
+/* Desktop alignment when Eval Bar is open so player bars stay flush over the 8x8 board */
+@media (min-width: 901px) {
+  body.eval-bar-active .board-column {
+    width: auto;
+    min-width: calc(var(--board-size) + 32px);
+  }
+
+  body.eval-bar-active .board-stage {
+    width: auto;
+  }
+
+  body.eval-bar-active .player-bar,
+  body.eval-bar-active .secret-pick-bar,
+  body.eval-bar-active .premove-action-bar {
+    width: var(--board-size);
+    margin-left: auto;
+    margin-right: 0;
+  }
+
+  /* Contextual Desktop Sidebar Views: Eliminate Clutter & Clipping */
+  .sidebar.mode-fullscreen-panel > .status-banner,
+  .sidebar.mode-fullscreen-panel > .premove-cancel-bar,
+  .sidebar.mode-fullscreen-panel > .draw-offer-banner,
+  .sidebar.mode-fullscreen-panel > .desktop-sidebar-tabs,
+  .sidebar.mode-fullscreen-panel > .analysis-panel,
+  .sidebar.mode-fullscreen-panel > .moves-section,
+  .sidebar.mode-fullscreen-panel > .chat-section,
+  .sidebar.mode-fullscreen-panel > .controls-footer {
+    display: none !important;
+  }
+
+  .sidebar.mode-fullscreen-panel > .game-box {
+    border-bottom: 0;
+    flex: 1 0 auto;
+    background: var(--bg-panel);
+  }
+
+  /* Analysis Mode collapses the idle Lobby & Chat tabs so Engine + Moves + All 8 Variants fit cleanly */
+  .sidebar.mode-analysis > .game-box,
+  .sidebar.mode-analysis > .desktop-sidebar-tabs,
+  .sidebar.mode-analysis > .chat-section {
+    display: none !important;
+  }
+
+  .sidebar.mode-analysis #analysis-toggle-btn,
+  .sidebar.mode-analysis #moves-import-btn {
+    display: none !important;
+  }
+}
+
+.mode-badge.analysis {
+  color: #cdeba8;
+  border-color: #4f6d31;
+  background: #27331d;
+}
+
+/* Idle Analysis & Import Quick Row (Refined Matte Utility Style) */
 .idle-analysis-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-top: 8px;
+  gap: 6px;
+  margin-top: 6px;
 }
 
 .btn-analysis-tool {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 8px 10px;
-  font-size: 12.5px;
+  gap: 5px;
+  padding: 6px 8px;
+  font-family: inherit;
+  font-size: 12px;
   font-weight: 700;
-  border-radius: 7px;
-  background: rgba(129, 182, 76, 0.12);
-  border: 1px solid rgba(129, 182, 76, 0.34);
-  color: #d6efc0;
+  border-radius: 5px;
+  background: var(--bg-panel-inset);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-main);
   cursor: pointer;
-  transition: background 140ms ease, border-color 140ms ease, transform 100ms ease;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
 .btn-analysis-tool:hover {
-  background: rgba(129, 182, 76, 0.22);
-  border-color: rgba(129, 182, 76, 0.58);
+  background: #2c2b27;
+  border-color: #5b5851;
+  color: #ffffff;
 }
 
 .btn-analysis-tool.active {
-  background: var(--accent-green);
+  background: #2b3821;
   border-color: var(--accent-green);
-  color: #fff;
+  color: #d7f2b8;
 }
 
 /* Moves Header Tool Cluster */
@@ -115,13 +177,13 @@
 
 /* Sidebar Live Analysis Engine Panel */
 .analysis-panel {
-  background: #23221f;
-  border: 1px solid rgba(129, 182, 76, 0.32);
-  border-radius: 9px;
-  padding: 10px;
+  background: var(--bg-panel-alt);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 9px 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
+  flex-shrink: 0;
 }
 
 .analysis-head {
@@ -139,13 +201,14 @@
 }
 
 .analysis-score-pill {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
   padding: 2px 7px;
   border-radius: 4px;
   background: #f0efe8;
   color: #1c1b19;
   font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
 .analysis-score-pill.is-black-adv {
@@ -155,7 +218,7 @@
 }
 
 .analysis-engine-badge {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   color: #cde8b4;
   white-space: nowrap;
@@ -168,12 +231,14 @@
   font-weight: 600;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
 .analysis-head-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
+  flex-shrink: 0;
 }
 
 .analysis-arrow-label {
@@ -186,23 +251,30 @@
   user-select: none;
 }
 
+.analysis-arrow-label input {
+  accent-color: var(--accent-green);
+  margin: 0;
+}
+
 .analysis-close-btn {
-  background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--bg-panel-inset);
+  border: 1px solid var(--border-subtle);
   color: var(--text-muted);
-  border-radius: 5px;
+  border-radius: 4px;
   width: 22px;
   height: 22px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 1;
   cursor: pointer;
 }
 
 .analysis-close-btn:hover {
   color: #fff;
-  border-color: rgba(255, 255, 255, 0.3);
+  background: var(--btn-neutral);
+  border-color: #636059;
 }
 
 .analysis-lines {
@@ -217,26 +289,27 @@
   gap: 7px;
   width: 100%;
   text-align: left;
-  padding: 5px 7px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: var(--bg-panel-inset);
+  border: 1px solid var(--border-subtle);
   color: var(--text-main);
   cursor: pointer;
-  transition: background 120ms ease;
+  transition: background 120ms ease, border-color 120ms ease;
 }
 
 .analysis-line-row:hover {
-  background: rgba(129, 182, 76, 0.14);
+  background: #27321e;
+  border-color: #4f6c35;
 }
 
 .analysis-line-score {
   font-size: 11px;
   font-weight: 800;
-  min-width: 40px;
+  min-width: 38px;
   text-align: center;
   padding: 2px 4px;
-  border-radius: 4px;
+  border-radius: 3px;
   background: rgba(240, 239, 232, 0.92);
   color: #1c1b19;
   font-variant-numeric: tabular-nums;
@@ -250,7 +323,7 @@
 }
 
 .analysis-line-pv {
-  font-size: 12px;
+  font-size: 11.5px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   color: #e4e2dc;
   white-space: nowrap;
@@ -259,7 +332,7 @@
 }
 
 .analysis-line-empty {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-muted);
   padding: 4px 2px;
 }
@@ -280,8 +353,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 5px 8px;
-  border-radius: 6px;
+  padding: 4px 8px;
+  border-radius: 5px;
   font-size: 11.5px;
   font-weight: 700;
 }
@@ -298,10 +371,10 @@
 
 .analysis-graph {
   width: 100%;
-  height: 54px;
-  border-radius: 6px;
+  height: 50px;
+  border-radius: 5px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--border-subtle);
   cursor: pointer;
 }
 
@@ -387,16 +460,17 @@
 
 /* Mobile Eval Bar falls back to a sleek horizontal strip cleanly above the board */
 @media (max-width: 900px) {
+  .board-eval-frame {
+    flex-direction: column;
+    gap: 4px;
+    width: var(--board-size);
+  }
+
   .eval-bar-wrap {
-    position: relative;
-    left: auto;
-    top: auto;
-    bottom: auto;
     width: 100%;
-    height: 16px;
+    height: 18px;
     flex-direction: row;
     justify-content: flex-start;
-    margin-bottom: 2px;
   }
 
   .eval-bar-wrap.flipped {
@@ -410,10 +484,11 @@
   }
 
   .eval-bar-score {
-    top: 2px;
+    top: 3px;
     bottom: auto;
     left: 6px;
     right: auto;
+    padding: 0;
     text-align: left;
   }
 

@@ -1,7 +1,7 @@
 /* Unified Auto-Variant Game Analysis, Full Game Review & Secret "lol" Live Arrows */
 'use strict';
 
-const ANALYSIS_ASSET_QUERY = '?v=20261205a';
+const ANALYSIS_ASSET_QUERY = '?v=20261205b';
 
 const analysisState = {
   enabled: false,          // Explicit Analysis Mode (Eval Bar + Top 3 Lines + Best Arrows + Game Review)
@@ -831,9 +831,21 @@ function loadImportedPgnOrFen(rawText, variantChoice = 'auto') {
   return true;
 }
 
+function isAnalysisUIVisibleMode() {
+  return (
+    analysisState.enabled &&
+    net.mode !== 'editor' &&
+    net.mode !== 'setup' &&
+    net.mode !== 'bot_setup'
+  );
+}
+
 function renderEvalBar() {
+  const visible = isAnalysisUIVisibleMode();
+  if (typeof document !== 'undefined' && document.body && document.body.classList) {
+    document.body.classList.toggle('eval-bar-active', visible);
+  }
   if (!dom.evalBarWrap) return;
-  const visible = analysisState.enabled && net.mode !== 'editor';
   dom.evalBarWrap.classList.toggle('hidden', !visible);
   if (!visible) return;
 
@@ -916,6 +928,15 @@ function renderReviewGraphSvg() {
 function renderAnalysisUI() {
   renderEvalBar();
 
+  const showPanel = isAnalysisUIVisibleMode();
+  if (dom.sidebar) {
+    dom.sidebar.classList.toggle('mode-analysis', showPanel && net.mode === 'local');
+  }
+  if (dom.modeBadge && net.mode === 'local') {
+    dom.modeBadge.textContent = showPanel ? 'Analysis' : 'Local';
+    dom.modeBadge.classList.toggle('analysis', showPanel);
+  }
+
   if (dom.analysisToggleBtn) {
     dom.analysisToggleBtn.classList.toggle('active', analysisState.enabled);
   }
@@ -927,7 +948,6 @@ function renderAnalysisUI() {
   }
   if (!dom.analysisPanel) return;
 
-  const showPanel = analysisState.enabled && net.mode !== 'editor';
   dom.analysisPanel.classList.toggle('hidden', !showPanel);
   if (!showPanel) return;
 
