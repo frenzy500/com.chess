@@ -1,0 +1,803 @@
+use crate::attacks::*;
+use crate::pst::*;
+use crate::types::*;
+use crate::zobrist::ZOBRIST;
+
+const CASTLE_MASK: [u8; 64] = {
+    let mut m = [0x0Fu8; 64];
+    m[0] &= !CASTLE_WQ;
+    m[4] &= !(CASTLE_WK | CASTLE_WQ);
+    m[7] &= !CASTLE_WK;
+    m[56] &= !CASTLE_BQ;
+    m[60] &= !(CASTLE_BK | CASTLE_BQ);
+    m[63] &= !CASTLE_BK;
+    m
+};
+
+#[derive(Copy, Clone, Default)]
+pub struct Undo {
+    pub castling: u8,
+    pub ep_sq: u8,
+    pub halfmove: u16,
+    pub cap_piece: u8,
+    pub cap_color: u8,
+    pub hash: u64,
+    pub pawn_hash: u64,
+    pub secret_sq: [u8; 2],
+    pub secret_rev: [bool; 2],
+    pub moved_piece: u8,
+}
+
+#[derive(Clone)]
+pub struct Board {
+    pub pieces: [[u64; 6]; 2],
+    pub occ: [u64; 2],
+    pub all_occ: u64,
+    pub mailbox: [u8; 64],
+    pub side: usize,
+    pub castling: u8,
+    pub ep_sq: u8,
+    pub halfmove: u16,
+    pub variant: u8,
+    pub hash: u64,
+    pub pawn_hash: u64,
+    pub mg_score: [i32; 2],
+    pub eg_score: [i32; 2],
+    pub phase: i32,
+    pub secret_sq: [u8; 2],
+    pub secret_rev: [bool; 2],
+    pub history_hashes: Vec<u64>,
+}
+
+impl Board {
+    pub fn empty(variant: u8) -> Self {
+        Self {
+            pieces: [[0; 6]; 2],
+            occ: [0; 2],
+            all_occ: 0,
+            mailbox: [NONE_PIECE; 64],
+            side: WHITE,
+            castling: 0,
+            ep_sq: NO_SQ,
+            halfmove: 0,
+            variant,
+            hash: 0,
+            pawn_hash: 0,
+            mg_score: [0; 2],
+            eg_score: [0; 2],
+            phase: 0,
+            secret_sq: [NO_SQ; 2],
+            secret_rev: [true; 2],
+            history_hashes: Vec::with_capacity(256),
+        }
+    }
+
+    pub fn from_fen(fen: &str, variant: u8) -> Self {
+        let mut b = Self::empty(variant);
+        let parts: Vec<&str> = fen.split_whitespace().collect();
+        if parts.is_empty() {
+            return b;
+        }
+        let mut r = 7i32;
+        let mut f = 0i32;
+        for ch in parts[0].chars() {
+            if ch == '/' {
+                r -= 1;
+                f = 0;
+            } else if let Some(d) = ch.to_digit(10) {
+                f += d as i32;
+            } else {
+                let color = if ch.is_ascii_uppercase() { WHITE } else { BLACK };
+                let pt = match ch.to_ascii_lowercase() {
+                    'p' => PAWN,
+                    'n' => KNIGHT,
+                    'b' => BISHOP,
+                    'r' => ROOK,
+                    'q' => QUEEN,
+                    'k' => KING,
+                    _ => continue,
+                };
+                if r >= 0 && r < 8 && f >= 0 && f < 8 {
+                    let sq = (r * 8 + f) as usize;
+                    b.put_piece(color, pt, sq);
+                }
+                f += 1;
+            }
+        }
+        if parts.len() > 1 && parts[1] == "b" {
+            b.side = BLACK;
+        }
+        if parts.len() > 2 {
+            for ch in parts[2].chars() {
+                match ch {
+                    'K' => b.castling |= CASTLE_WK,
+                    'Q' => b.castling |= CASTLE_WQ,
+                    'k' => b.castling |= CASTLE_BK,
+                    'q' => b.castling |= CASTLE_BQ,
+                    _ => {}
+                }
+            }
+        }
+        if parts.len() > 3 && parts[3] != "-" && parts[3].len() >= 2 {
+            let bytes = parts[3].as_bytes();
+            if bytes[0] >= b'a' && bytes[0] <= b'h' && bytes[1] >= b'1' && bytes[1] <= b'8' {
+                let ef = (bytes[0] - b'a') as usize;
+                let er = (bytes[1] - b'1') as usize;
+                b.ep_sq = (er * 8 + ef) as u8;
+            }
+        }
+        if parts.len() > 4 {
+            if let Ok(hm) = parts[4].parse::<u16>() {
+                b.halfmove = hm;
+            }
+        }
+        b.recompute_hashes();
+        b.history_hashes.push(b.hash);
+        b
+    }
+
+    pub fn set_secret_queen(&mut self, color: usize, sq: u8, revealed: bool) {
+        self.secret_sq[color] = sq;
+        self.secret_rev[color] = revealed;
+        self.recompute_hashes();
+    }
+
+    #[inline(always)]
+    pub fn put_piece(&mut self, color: usize, piece: usize, sq: usize) {
+        let bit = 1u64 << sq;
+        self.pieces[color][piece] |= bit;
+        self.occ[color] |= bit;
+        self.all_occ |= bit;
+        self.mailbox[sq] = piece as u8;
+        self.mg_score[color] += PSQT_MG[color][piece][sq];
+        self.eg_score[color] += PSQT_EG[color][piece][sq];
+        self.phase += PHASE_INC[piece];
+        self.hash ^= ZOBRIST.piece[color][piece][sq];
+        if piece == PAWN {
+            self.pawn_hash ^= ZOBRIST.piece[color][PAWN][sq];
+        }
+    }
+
+    #[inline(always)]
+    pub fn remove_piece(&mut self, color: usize, piece: usize, sq: usize) {
+        let bit = 1u64 << sq;
+        self.pieces[color][piece] &= !bit;
+        self.occ[color] &= !bit;
+        self.all_occ &= !bit;
+        self.mailbox[sq] = NONE_PIECE;
+        self.mg_score[color] -= PSQT_MG[color][piece][sq];
+        self.eg_score[color] -= PSQT_EG[color][piece][sq];
+        self.phase -= PHASE_INC[piece];
+        self.hash ^= ZOBRIST.piece[color][piece][sq];
+        if piece == PAWN {
+            self.pawn_hash ^= ZOBRIST.piece[color][PAWN][sq];
+        }
+    }
+
+    #[inline(always)]
+    pub fn move_piece(&mut self, color: usize, piece: usize, from: usize, to: usize) {
+        let from_to = (1u64 << from) | (1u64 << to);
+        self.pieces[color][piece] ^= from_to;
+        self.occ[color] ^= from_to;
+        self.all_occ ^= from_to;
+        self.mailbox[from] = NONE_PIECE;
+        self.mailbox[to] = piece as u8;
+        self.mg_score[color] += PSQT_MG[color][piece][to] - PSQT_MG[color][piece][from];
+        self.eg_score[color] += PSQT_EG[color][piece][to] - PSQT_EG[color][piece][from];
+        self.hash ^= ZOBRIST.piece[color][piece][from] ^ ZOBRIST.piece[color][piece][to];
+        if piece == PAWN {
+            self.pawn_hash ^= ZOBRIST.piece[color][PAWN][from] ^ ZOBRIST.piece[color][PAWN][to];
+        }
+    }
+
+    pub fn recompute_hashes(&mut self) {
+        let mut h = 0u64;
+        let mut ph = 0u64;
+        for c in 0..2 {
+            for p in 0..6 {
+                let mut bb = self.pieces[c][p];
+                while bb != 0 {
+                    let sq = bb.trailing_zeros() as usize;
+                    bb &= bb - 1;
+                    h ^= ZOBRIST.piece[c][p][sq];
+                    if p == PAWN {
+                        ph ^= ZOBRIST.piece[c][PAWN][sq];
+                    }
+                }
+            }
+        }
+        if self.side == BLACK {
+            h ^= ZOBRIST.side;
+        }
+        h ^= ZOBRIST.castling[self.castling as usize];
+        if self.ep_sq < 64 {
+            h ^= ZOBRIST.ep_file[(self.ep_sq & 7) as usize];
+        }
+        if self.variant == VARIANT_SECRET_QUEEN {
+            for c in 0..2 {
+                if !self.secret_rev[c] && self.secret_sq[c] < 64 {
+                    h ^= ZOBRIST.secret_sq[c][self.secret_sq[c] as usize];
+                }
+            }
+        }
+        self.hash = h;
+        self.pawn_hash = ph;
+    }
+
+    #[inline(always)]
+    pub fn color_at(&self, sq: usize) -> usize {
+        if (self.occ[WHITE] & (1u64 << sq)) != 0 {
+            WHITE
+        } else {
+            BLACK
+        }
+    }
+
+    #[inline(always)]
+    pub fn king_sq(&self, color: usize) -> usize {
+        let kbb = self.pieces[color][KING];
+        if kbb == 0 {
+            NO_SQ as usize
+        } else {
+            kbb.trailing_zeros() as usize
+        }
+    }
+
+    #[inline(always)]
+    pub fn has_king(&self, color: usize) -> bool {
+        self.pieces[color][KING] != 0
+    }
+
+    #[inline(always)]
+    pub fn is_sq_attacked_by(&self, sq: usize, by_color: usize) -> bool {
+        let occ = self.all_occ;
+        let opp = by_color;
+        if (pawn_attacks(opp ^ 1, sq) & self.pieces[opp][PAWN]) != 0 {
+            return true;
+        }
+        if (knight_attacks(sq) & self.pieces[opp][KNIGHT]) != 0 {
+            return true;
+        }
+        if (king_attacks(sq) & self.pieces[opp][KING]) != 0 {
+            return true;
+        }
+        let mut queens = self.pieces[opp][QUEEN];
+        if self.variant == VARIANT_SECRET_QUEEN
+            && !self.secret_rev[opp]
+            && self.secret_sq[opp] < 64
+        {
+            queens |= 1u64 << (self.secret_sq[opp] as usize);
+        }
+        if (bishop_attacks(sq, occ) & (self.pieces[opp][BISHOP] | queens)) != 0 {
+            return true;
+        }
+        if (rook_attacks(sq, occ) & (self.pieces[opp][ROOK] | queens)) != 0 {
+            return true;
+        }
+        false
+    }
+
+    #[inline(always)]
+    pub fn in_check(&self, color: usize) -> bool {
+        let ksq = self.king_sq(color);
+        if ksq >= 64 {
+            return false;
+        }
+        self.is_sq_attacked_by(ksq, color ^ 1)
+    }
+
+    #[inline(always)]
+    pub fn non_pawn_material(&self, color: usize) -> u64 {
+        self.pieces[color][KNIGHT]
+            | self.pieces[color][BISHOP]
+            | self.pieces[color][ROOK]
+            | self.pieces[color][QUEEN]
+    }
+
+    #[inline(always)]
+    pub fn is_self_capture(&self, mv: Move) -> bool {
+        if !mv.is_capture() || mv.flag() == FLAG_EN_PASSANT {
+            return false;
+        }
+        let to = mv.to();
+        (self.occ[self.side] & (1u64 << to)) != 0
+    }
+
+    // Fast O(1) pseudo-legality check so TT move can be tried BEFORE generating all 50-70 moves!
+    #[inline]
+    pub fn is_pseudo_legal(&self, mv: Move) -> bool {
+        if mv.is_none() {
+            return false;
+        }
+        let from = mv.from();
+        let to = mv.to();
+        if from == to {
+            return false;
+        }
+        let us = self.side;
+        let them = us ^ 1;
+        let from_bit = 1u64 << from;
+        let to_bit = 1u64 << to;
+
+        // Only fast-path own-piece moves (Dice wild enemy-piece root moves go through full movegen)
+        if (self.occ[us] & from_bit) == 0 {
+            return false;
+        }
+        let pt = self.mailbox[from] as usize;
+        if pt >= 6 {
+            return false;
+        }
+        // Unrevealed Secret Queen uses special slide+ep logic; let full movegen handle it
+        if self.variant == VARIANT_SECRET_QUEEN && !self.secret_rev[us] && self.secret_sq[us] == from as u8 {
+            return false;
+        }
+
+        let flag = mv.flag();
+        let cannibal = is_self_capture_variant(self.variant);
+        let target_occ = (self.all_occ & to_bit) != 0;
+
+        if flag == FLAG_CASTLE_K || flag == FLAG_CASTLE_Q {
+            if pt != KING {
+                return false;
+            }
+            let ignore_check = is_royal_capture_variant(self.variant);
+            if flag == FLAG_CASTLE_K {
+                if us == WHITE {
+                    return from == 4
+                        && to == 6
+                        && (self.castling & CASTLE_WK) != 0
+                        && (self.pieces[WHITE][ROOK] & (1u64 << 7)) != 0
+                        && (self.all_occ & ((1u64 << 5) | (1u64 << 6))) == 0
+                        && (ignore_check
+                            || (!self.is_sq_attacked_by(4, BLACK)
+                                && !self.is_sq_attacked_by(5, BLACK)
+                                && !self.is_sq_attacked_by(6, BLACK)));
+                } else {
+                    return from == 60
+                        && to == 62
+                        && (self.castling & CASTLE_BK) != 0
+                        && (self.pieces[BLACK][ROOK] & (1u64 << 63)) != 0
+                        && (self.all_occ & ((1u64 << 61) | (1u64 << 62))) == 0
+                        && (ignore_check
+                            || (!self.is_sq_attacked_by(60, WHITE)
+                                && !self.is_sq_attacked_by(61, WHITE)
+                                && !self.is_sq_attacked_by(62, WHITE)));
+                }
+            } else if us == WHITE {
+                return from == 4
+                    && to == 2
+                    && (self.castling & CASTLE_WQ) != 0
+                    && (self.pieces[WHITE][ROOK] & (1u64 << 0)) != 0
+                    && (self.all_occ & ((1u64 << 1) | (1u64 << 2) | (1u64 << 3))) == 0
+                    && (ignore_check
+                        || (!self.is_sq_attacked_by(4, BLACK)
+                            && !self.is_sq_attacked_by(3, BLACK)
+                            && !self.is_sq_attacked_by(2, BLACK)));
+            } else {
+                return from == 60
+                    && to == 58
+                    && (self.castling & CASTLE_BQ) != 0
+                    && (self.pieces[BLACK][ROOK] & (1u64 << 56)) != 0
+                    && (self.all_occ & ((1u64 << 57) | (1u64 << 58) | (1u64 << 59))) == 0
+                    && (ignore_check
+                        || (!self.is_sq_attacked_by(60, WHITE)
+                            && !self.is_sq_attacked_by(59, WHITE)
+                            && !self.is_sq_attacked_by(58, WHITE)));
+            }
+        }
+
+        if flag == FLAG_EN_PASSANT {
+            if pt != PAWN || self.ep_sq != to as u8 || target_occ {
+                return false;
+            }
+            let cap_sq = if us == WHITE { to.wrapping_sub(8) } else { to + 8 };
+            return cap_sq < 64
+                && (self.pieces[them][PAWN] & (1u64 << cap_sq)) != 0
+                && (pawn_attacks(us, from) & to_bit) != 0;
+        }
+
+        // Check capture vs quiet occupancy consistency
+        if mv.is_capture() {
+            if !target_occ {
+                return false;
+            }
+            if (self.occ[us] & to_bit) != 0 {
+                if !cannibal || self.mailbox[to] == KING as u8 {
+                    return false;
+                }
+            }
+        } else if target_occ {
+            return false;
+        }
+
+        if pt == PAWN {
+            let promo_rank = if us == WHITE { 7 } else { 0 };
+            let to_rank = to >> 3;
+            if mv.is_promo() != (to_rank == promo_rank) {
+                return false;
+            }
+            if mv.is_capture() {
+                return (pawn_attacks(us, from) & to_bit) != 0;
+            }
+            if flag == FLAG_DOUBLE_PUSH {
+                let start_rank = if us == WHITE { 1 } else { 6 };
+                let mid = if us == WHITE { from + 8 } else { from.wrapping_sub(8) };
+                let dst = if us == WHITE { from + 16 } else { from.wrapping_sub(16) };
+                return (from >> 3) == start_rank && to == dst && (self.all_occ & (1u64 << mid)) == 0;
+            }
+            let step = if us == WHITE { from + 8 } else { from.wrapping_sub(8) };
+            return to == step;
+        }
+
+        if mv.is_promo() || flag == FLAG_DOUBLE_PUSH {
+            return false;
+        }
+
+        let att = match pt {
+            KNIGHT => knight_attacks(from),
+            BISHOP => bishop_attacks(from, self.all_occ),
+            ROOK => rook_attacks(from, self.all_occ),
+            QUEEN => queen_attacks(from, self.all_occ),
+            KING => king_attacks(from),
+            _ => 0,
+        };
+        (att & to_bit) != 0
+    }
+
+    #[inline(always)]
+    pub fn is_repetition(&self) -> bool {
+        let len = self.history_hashes.len();
+        if len < 5 {
+            return false;
+        }
+        let max_back = (self.halfmove as usize).min(len - 1);
+        let cur = self.hash;
+        let mut i = 2usize;
+        while i <= max_back {
+            if self.history_hashes[len - 1 - i] == cur {
+                return true;
+            }
+            i += 2;
+        }
+        false
+    }
+
+    #[inline]
+    pub fn make_move(&mut self, mv: Move) -> Undo {
+        let turn_color = self.side;
+        let them = turn_color ^ 1;
+        let from = mv.from();
+        let to = mv.to();
+        let flag = mv.flag();
+        let us = self.color_at(from);
+        let moved = self.mailbox[from] as usize;
+
+        let mut undo = Undo {
+            castling: self.castling,
+            ep_sq: self.ep_sq,
+            halfmove: self.halfmove,
+            cap_piece: NONE_PIECE,
+            cap_color: 0,
+            hash: self.hash,
+            pawn_hash: self.pawn_hash,
+            secret_sq: self.secret_sq,
+            secret_rev: self.secret_rev,
+            moved_piece: moved as u8,
+        };
+
+        // Clear old ep hash
+        if self.ep_sq < 64 {
+            self.hash ^= ZOBRIST.ep_file[(self.ep_sq & 7) as usize];
+            self.ep_sq = NO_SQ;
+        }
+
+        // Remove old castling hash
+        self.hash ^= ZOBRIST.castling[self.castling as usize];
+
+        let mut reset_hm = moved == PAWN;
+
+        // Handle capture first
+        if flag == FLAG_EN_PASSANT {
+            let cap_sq = if us == WHITE { to - 8 } else { to + 8 };
+            undo.cap_piece = PAWN as u8;
+            undo.cap_color = them as u8;
+            self.remove_piece(them, PAWN, cap_sq);
+            if self.variant == VARIANT_SECRET_QUEEN && self.secret_sq[them] == cap_sq as u8 {
+                if !self.secret_rev[them] {
+                    self.hash ^= ZOBRIST.secret_sq[them][cap_sq];
+                }
+                self.secret_sq[them] = NO_SQ;
+                self.secret_rev[them] = true;
+            }
+            reset_hm = true;
+        } else if mv.is_capture() {
+            let cap_piece = self.mailbox[to];
+            if cap_piece != NONE_PIECE {
+                let cap_color = self.color_at(to);
+                undo.cap_piece = cap_piece;
+                undo.cap_color = cap_color as u8;
+                self.remove_piece(cap_color, cap_piece as usize, to);
+                if self.variant == VARIANT_SECRET_QUEEN && self.secret_sq[cap_color] == to as u8 {
+                    if !self.secret_rev[cap_color] {
+                        self.hash ^= ZOBRIST.secret_sq[cap_color][to];
+                    }
+                    self.secret_sq[cap_color] = NO_SQ;
+                    self.secret_rev[cap_color] = true;
+                }
+                reset_hm = true;
+            }
+        }
+
+        // Handle move / promotion / castle / secret queen
+        if mv.is_promo() {
+            let promo = mv.promo_piece();
+            self.remove_piece(us, moved, from);
+            self.put_piece(us, promo, to);
+        } else if flag == FLAG_CASTLE_K {
+            self.move_piece(us, KING, from, to);
+            let (rf, rt) = if us == WHITE { (7, 5) } else { (63, 61) };
+            self.move_piece(us, ROOK, rf, rt);
+        } else if flag == FLAG_CASTLE_Q {
+            self.move_piece(us, KING, from, to);
+            let (rf, rt) = if us == WHITE { (0, 3) } else { (56, 59) };
+            self.move_piece(us, ROOK, rf, rt);
+        } else {
+            // Check Secret Queen unrevealed mover
+            let is_unrev_sq = self.variant == VARIANT_SECRET_QUEEN
+                && !self.secret_rev[us]
+                && self.secret_sq[us] == from as u8;
+
+            if is_unrev_sq {
+                self.hash ^= ZOBRIST.secret_sq[us][from];
+                let fr = (from >> 3) as i32;
+                let ff = (from & 7) as i32;
+                let tr = (to >> 3) as i32;
+                let tf = (to & 7) as i32;
+                let dir = if us == WHITE { 1 } else { -1 };
+                let start_rank = if us == WHITE { 1 } else { 6 };
+                let end_rank = if us == WHITE { 7 } else { 0 };
+                let dr = tr - fr;
+                let df = (tf - ff).abs();
+                let is_std_pawn = if !mv.is_capture() {
+                    (dr == dir && df == 0) || (fr == start_rank && dr == 2 * dir && df == 0)
+                } else {
+                    dr == dir && df == 1
+                };
+                if !is_std_pawn || tr == end_rank {
+                    self.remove_piece(us, moved, from);
+                    self.put_piece(us, QUEEN, to);
+                    self.secret_sq[us] = to as u8;
+                    self.secret_rev[us] = true;
+                } else {
+                    self.move_piece(us, moved, from, to);
+                    self.secret_sq[us] = to as u8;
+                    self.hash ^= ZOBRIST.secret_sq[us][to];
+                }
+            } else {
+                self.move_piece(us, moved, from, to);
+                if self.variant == VARIANT_SECRET_QUEEN && self.secret_sq[us] == from as u8 {
+                    self.secret_sq[us] = to as u8;
+                }
+            }
+        }
+
+        // Set en passant square on double push (only when moving own piece)
+        if flag == FLAG_DOUBLE_PUSH && us == turn_color {
+            let ep = if us == WHITE { from + 8 } else { from - 8 };
+            self.ep_sq = ep as u8;
+            self.hash ^= ZOBRIST.ep_file[(ep & 7) as usize];
+        }
+
+        // Update castling rights
+        self.castling &= CASTLE_MASK[from] & CASTLE_MASK[to];
+        self.hash ^= ZOBRIST.castling[self.castling as usize];
+
+        self.halfmove = if reset_hm { 0 } else { self.halfmove + 1 };
+        self.side = them;
+        self.hash ^= ZOBRIST.side;
+        self.history_hashes.push(self.hash);
+
+        undo
+    }
+
+    #[inline]
+    pub fn unmake_move(&mut self, mv: Move, undo: &Undo) {
+        self.history_hashes.pop();
+        let next_side = self.side;
+        let prev_side = next_side ^ 1;
+        self.side = prev_side;
+
+        let from = mv.from();
+        let to = mv.to();
+        let flag = mv.flag();
+        let us = self.color_at(to);
+        let moved = undo.moved_piece as usize;
+
+        if mv.is_promo() {
+            let promo = mv.promo_piece();
+            self.remove_piece(us, promo, to);
+            self.put_piece(us, moved, from);
+        } else if flag == FLAG_CASTLE_K {
+            self.move_piece(us, KING, to, from);
+            let (rf, rt) = if us == WHITE { (7, 5) } else { (63, 61) };
+            self.move_piece(us, ROOK, rt, rf);
+        } else if flag == FLAG_CASTLE_Q {
+            self.move_piece(us, KING, to, from);
+            let (rf, rt) = if us == WHITE { (0, 3) } else { (56, 59) };
+            self.move_piece(us, ROOK, rt, rf);
+        } else {
+            let cur_at_to = self.mailbox[to] as usize;
+            if cur_at_to != moved {
+                self.remove_piece(us, cur_at_to, to);
+                self.put_piece(us, moved, from);
+            } else {
+                self.move_piece(us, moved, to, from);
+            }
+        }
+
+        if undo.cap_piece != NONE_PIECE {
+            let cap_sq = if flag == FLAG_EN_PASSANT {
+                if us == WHITE { to - 8 } else { to + 8 }
+            } else {
+                to
+            };
+            self.put_piece(undo.cap_color as usize, undo.cap_piece as usize, cap_sq);
+        }
+
+        self.castling = undo.castling;
+        self.ep_sq = undo.ep_sq;
+        self.halfmove = undo.halfmove;
+        self.secret_sq = undo.secret_sq;
+        self.secret_rev = undo.secret_rev;
+        self.hash = undo.hash;
+        self.pawn_hash = undo.pawn_hash;
+    }
+
+    #[inline]
+    pub fn make_null_move(&mut self) -> (u8, u64) {
+        let prev_ep = self.ep_sq;
+        let prev_hash = self.hash;
+        if self.ep_sq < 64 {
+            self.hash ^= ZOBRIST.ep_file[(self.ep_sq & 7) as usize];
+            self.ep_sq = NO_SQ;
+        }
+        self.side ^= 1;
+        self.hash ^= ZOBRIST.side;
+        self.history_hashes.push(self.hash);
+        (prev_ep, prev_hash)
+    }
+
+    #[inline]
+    pub fn unmake_null_move(&mut self, prev_ep: u8, prev_hash: u64) {
+        self.history_hashes.pop();
+        self.side ^= 1;
+        self.ep_sq = prev_ep;
+        self.hash = prev_hash;
+    }
+
+    // All attackers of `sq` across both colors given custom occupancy `occ`
+    #[inline(always)]
+    pub fn attackers_to(&self, sq: usize, occ: u64) -> u64 {
+        let mut wq = self.pieces[WHITE][QUEEN];
+        let mut bq = self.pieces[BLACK][QUEEN];
+        if self.variant == VARIANT_SECRET_QUEEN {
+            if !self.secret_rev[WHITE] && self.secret_sq[WHITE] < 64 {
+                wq |= 1u64 << (self.secret_sq[WHITE] as usize);
+            }
+            if !self.secret_rev[BLACK] && self.secret_sq[BLACK] < 64 {
+                bq |= 1u64 << (self.secret_sq[BLACK] as usize);
+            }
+        }
+        let bishops_queens = self.pieces[WHITE][BISHOP] | self.pieces[BLACK][BISHOP] | wq | bq;
+        let rooks_queens = self.pieces[WHITE][ROOK] | self.pieces[BLACK][ROOK] | wq | bq;
+
+        (pawn_attacks(BLACK, sq) & self.pieces[WHITE][PAWN])
+            | (pawn_attacks(WHITE, sq) & self.pieces[BLACK][PAWN])
+            | (knight_attacks(sq) & (self.pieces[WHITE][KNIGHT] | self.pieces[BLACK][KNIGHT]))
+            | (king_attacks(sq) & (self.pieces[WHITE][KING] | self.pieces[BLACK][KING]))
+            | (bishop_attacks(sq, occ) & bishops_queens)
+            | (rook_attacks(sq, occ) & rooks_queens)
+    }
+
+    // Bitboard X-ray Static Exchange Evaluation (accurate for both enemy & Cannibal self-captures!)
+    #[inline]
+    pub fn see_ge(&self, mv: Move, threshold: i32) -> bool {
+        let from = mv.from();
+        let to = mv.to();
+        let flag = mv.flag();
+
+        let next_victim = if mv.is_promo() {
+            mv.promo_piece()
+        } else {
+            self.mailbox[from] as usize
+        };
+
+        let mut balance = if flag == FLAG_EN_PASSANT {
+            SEE_VALUE[PAWN]
+        } else if mv.is_capture() {
+            let cap = self.mailbox[to] as usize;
+            if cap >= 6 {
+                0
+            } else if self.color_at(to) == self.side {
+                // Friendly Cannibal capture starts by sacrificing our own captured piece!
+                -SEE_VALUE[cap]
+            } else {
+                SEE_VALUE[cap]
+            }
+        } else {
+            0
+        };
+
+        if mv.is_promo() {
+            balance += SEE_VALUE[next_victim] - SEE_VALUE[PAWN];
+        }
+
+        balance -= threshold;
+        if balance < 0 {
+            return false;
+        }
+
+        balance -= SEE_VALUE[next_victim];
+        if balance >= 0 {
+            return true;
+        }
+
+        let mut occ = (self.all_occ ^ (1u64 << from)) | (1u64 << to);
+        if flag == FLAG_EN_PASSANT {
+            let cap_sq = if self.side == WHITE { to - 8 } else { to + 8 };
+            occ ^= 1u64 << cap_sq;
+        }
+
+        let mut attackers = self.attackers_to(to, occ) & occ;
+        let mut stm = self.side ^ 1;
+
+        let diag = self.pieces[WHITE][BISHOP]
+            | self.pieces[BLACK][BISHOP]
+            | self.pieces[WHITE][QUEEN]
+            | self.pieces[BLACK][QUEEN];
+        let orth = self.pieces[WHITE][ROOK]
+            | self.pieces[BLACK][ROOK]
+            | self.pieces[WHITE][QUEEN]
+            | self.pieces[BLACK][QUEEN];
+
+        loop {
+            let my_attackers = attackers & self.occ[stm];
+            if my_attackers == 0 {
+                break;
+            }
+
+            // Pick least valuable attacker
+            let mut lva_pt = KING;
+            let mut lva_sq = 0usize;
+            for pt in 0..6 {
+                let bb = my_attackers & self.pieces[stm][pt];
+                if bb != 0 {
+                    lva_pt = pt;
+                    lva_sq = bb.trailing_zeros() as usize;
+                    break;
+                }
+            }
+
+            occ ^= 1u64 << lva_sq;
+            if lva_pt == PAWN || lva_pt == BISHOP || lva_pt == QUEEN {
+                attackers |= bishop_attacks(to, occ) & diag;
+            }
+            if lva_pt == ROOK || lva_pt == QUEEN {
+                attackers |= rook_attacks(to, occ) & orth;
+            }
+            attackers &= occ;
+
+            stm ^= 1;
+            balance = -balance - 1 - SEE_VALUE[lva_pt];
+            if balance >= 0 {
+                // If last attacker was king and opponent still has attackers, king can't capture
+                if lva_pt == KING && (attackers & self.occ[stm]) != 0 {
+                    stm ^= 1;
+                }
+                break;
+            }
+        }
+
+        stm != self.side
+    }
+}

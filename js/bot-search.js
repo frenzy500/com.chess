@@ -36,13 +36,13 @@ function getBotEngineName(variant, elo) {
   const e = clampBotElo(elo);
   if (v === 'standard') return e >= 3100 ? 'Stockfish 19' : 'Stockfish 19';
   if (v === 'crazyhouse') return 'Stockfish ZH';
-  if (v === 'premove') return 'Premove AI';
+  if (v === 'premove') return 'Apex Premove';
   if (v === 'schrodinger') return 'Quantum AI';
-  if (v === 'dice') return 'Dice AI';
-  if (v === 'secret') return 'Secret AI';
-  if (v === 'fog') return 'Fog AI';
-  if (v === 'cannibal') return 'Cannibal AI';
-  return 'Chess Bot';
+  if (v === 'dice') return 'Apex Dice';
+  if (v === 'secret') return 'Apex Secret';
+  if (v === 'fog') return 'Apex Fog';
+  if (v === 'cannibal') return 'Apex Cannibal';
+  return 'Apex Engine';
 }
 
 function usesWasmUciEngine(variant) {

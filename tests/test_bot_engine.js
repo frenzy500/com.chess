@@ -32,6 +32,7 @@ console.log('=== Testing Dual-Tier Chess Bot Engine Across All 8 Variants & Elo 
     'assets/engine/stockfish-19-lite-single.wasm',
     'assets/engine/mv/stockfish.wasm.js',
     'assets/engine/mv/stockfish.wasm',
+    'assets/engine/custom/apex_engine.wasm',
     'assets/engine/Copying.txt',
     'js/bot-worker.js'
   ];
@@ -374,6 +375,65 @@ console.log('=== Testing Dual-Tier Chess Bot Engine Across All 8 Variants & Elo 
   assert.strictEqual(api.getBotRuntime().active, false);
 
   console.log('4. PASS: Bot setup, move loop, real Elo display, live Elo adjustment, resign, rematch & exit verified!');
+}
+
+// ---------------------------------------------------------------------------
+// 5. Custom Compiled Apex WASM Engine (Bitboards, Magics, Perft & Cannibal/Variant Tactics)
+// ---------------------------------------------------------------------------
+{
+  const wasmBytes = fs.readFileSync(path.join(REPO_DIR, 'assets/engine/custom/apex_engine.wasm'));
+  const mod = new WebAssembly.Module(wasmBytes);
+  const inst = new WebAssembly.Instance(mod, {
+    env: { js_now_ms: () => performance.now() }
+  });
+  const ex = inst.exports;
+  assert.strictEqual(ex.init_engine(16), 1, 'Apex WASM init_engine succeeded');
+  assert.strictEqual(ex.verify_magics(), 1, 'All 64 bishop & rook magic bitboard tables 100% exact');
+
+  const writeStr = (s) => {
+    const enc = new TextEncoder().encode(s);
+    const ptr = ex.get_io_ptr();
+    new Uint8Array(ex.memory.buffer, ptr, enc.length).set(enc);
+    return enc.length;
+  };
+  const readStr = (len) => {
+    const ptr = ex.get_io_ptr();
+    return new TextDecoder().decode(new Uint8Array(ex.memory.buffer, ptr, len));
+  };
+
+  // Standard perft(4) exact
+  const startFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  assert.strictEqual(ex.run_perft(0, writeStr(startFen), 4), 197281n, 'Apex WASM Startpos perft(4) === 197281');
+
+  // Cannibal-only self-capture Mate-in-1 (Rook eats own Knight on c8 -> Rxc8#!)
+  const mateFen = 'R1N4k/6pp/5P2/8/4B3/8/8/6K1 w - - 0 1';
+  ex.clear_hash();
+  const mateRes = JSON.parse(readStr(ex.search_position(1, writeStr(mateFen), 16, 250, 1, 64, 64, 0x3f, 1)));
+  assert.strictEqual(mateRes.best, 'a8c8', `Apex Cannibal finds self-capture Mate-in-1 (got ${mateRes.best})`);
+  assert(mateRes.eval >= 29000, 'Apex Cannibal recognizes forced mate score');
+
+  // Cannibal back-rank King escape (eat own h2/f2/g2 pawn to survive back-rank checkmate!)
+  const escFen = '6k1/5ppp/8/8/8/8/5PPP/3r2K1 w - - 0 1';
+  ex.clear_hash();
+  const escRes = JSON.parse(readStr(ex.search_position(1, writeStr(escFen), 16, 250, 1, 64, 64, 0x3f, 1)));
+  assert(['g1f2', 'g1g2', 'g1h2'].includes(escRes.best), `Apex Cannibal eats own pawn to escape back-rank checkmate (got ${escRes.best})`);
+
+  // Secret Queen WASM search returns a valid move & respects unrevealed Queen square (e2 = 12)
+  ex.clear_hash();
+  const sqRes = JSON.parse(readStr(ex.search_position(2, writeStr(startFen), 12, 250, 1, 12, 64, 0x3f, 1)));
+  assert(sqRes.best && sqRes.best.length >= 4 && sqRes.depth >= 8, `Apex Secret Queen searches deeply (depth ${sqRes.depth})`);
+
+  // Dice Wild Doubles parity: WASM legal move list matches js/engine.js 100%
+  const diceState = engine.createInitialState('dice', { diceValues: [3, 3] });
+  const jsDiceMoves = engine
+    .getAllLegalMoves(diceState, 'w')
+    .map((m) => 'abcdefgh'[m.from.c] + (8 - m.from.r) + 'abcdefgh'[m.to.c] + (8 - m.to.r) + (m.promotion || ''))
+    .sort()
+    .join(' ');
+  const wasmDiceMoves = readStr(ex.dump_legal_moves(3, writeStr(engine.stateToFEN(diceState, false)), 64, 64, 0x7f, 1));
+  assert.strictEqual(wasmDiceMoves, jsDiceMoves, 'Apex WASM Dice Wild Doubles moves match js/engine.js 100%');
+
+  console.log('5. PASS: Custom compiled Apex WASM engine (magics, perft, Cannibal self-capture mate/escape, Secret Queen & Dice parity) verified!');
 }
 
 console.log('\nALL BOT ENGINE TESTS PASSED!');

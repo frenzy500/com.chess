@@ -1,0 +1,21 @@
+[package]
+name = "apex-engine"
+version = "1.0.0"
+edition = "2021"
+description = "Custom 64-bit bitboard chess & variant engine (Cannibal, Standard, Secret Queen, Dice, Fog, Premove) compiled to WebAssembly and native x86_64."
+
+[lib]
+name = "apex_engine"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "apex-cli"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+overflow-checks = false
