@@ -390,6 +390,9 @@ function goHome(force = false) {
   }
 
   const savedName = net.myName;
+  if (typeof stopBotMatch === 'function') {
+    stopBotMatch();
+  }
   cleanupNetworkSession();
   net.myName = savedName;
   net.mode = 'local';
@@ -679,5 +682,44 @@ function startOnlineGameFromEditor() {
   editorState.selectedTool = null;
   setMobileTab('play');
   createGameRoom();
+  return true;
+}
+
+function startBotGameFromEditor() {
+  const validation = validateCustomPosition(
+    editorState.board,
+    editorState.turn,
+    editorState.variant,
+    editorState.pockets,
+    editorState.castling
+  );
+
+  if (!validation.valid) {
+    if (dom.editorError) {
+      dom.editorError.textContent = validation.error;
+      dom.editorError.classList.remove('hidden');
+    }
+    return false;
+  }
+
+  if (dom.editorError) dom.editorError.classList.add('hidden');
+
+  const config = {
+    variant: editorState.variant,
+    board: editorState.board,
+    turn: editorState.turn,
+    castling: editorState.castling,
+    pockets: editorState.pockets
+  };
+
+  botConfig.variant = editorState.variant;
+  botConfig.customState = config;
+  editorState.active = false;
+  editorSelectedSq = null;
+  editorState.selectedTool = null;
+  setMobileTab('play');
+  if (typeof openBotSetupPanel === 'function') {
+    openBotSetupPanel(true);
+  }
   return true;
 }

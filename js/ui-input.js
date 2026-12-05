@@ -215,7 +215,7 @@ function handleBoardPointerDown(e) {
 
   if (gameState.status === 'secret_pick') {
     let pickColor = null;
-    if (net.mode === 'online') {
+    if (net.mode === 'online' || net.mode === 'bot') {
       pickColor = net.myColor;
     } else {
       pickColor = !gameState.secretQueens?.w?.picked ? 'w' : 'b';
@@ -229,7 +229,7 @@ function handleBoardPointerDown(e) {
     return;
   }
 
-  const activeTurnColor = net.mode === 'online' ? net.myColor : gameState.turn;
+  const activeTurnColor = net.mode === 'online' || net.mode === 'bot' ? net.myColor : gameState.turn;
 
   // 1A-Drop. Normal turn: Crazyhouse pocket piece is selected and player clicks a legal drop square -> Drop!
   if (selectedPocketType && canPlayerMovePiece(activeTurnColor)) {

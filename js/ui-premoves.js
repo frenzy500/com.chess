@@ -11,12 +11,13 @@ function isFogActiveNow() {
       gameState.status === 'playing' &&
       net.mode !== 'waiting' &&
       net.mode !== 'setup' &&
+      net.mode !== 'bot_setup' &&
       net.mode !== 'joining'
   );
 }
 
 function getFogViewerColor() {
-  return net.mode === 'online' ? net.myColor : gameState.turn;
+  return net.mode === 'online' || net.mode === 'bot' ? net.myColor : gameState.turn;
 }
 
 function isPremoveChessActiveNow() {
@@ -25,13 +26,14 @@ function isPremoveChessActiveNow() {
       gameState.status === 'playing' &&
       net.mode !== 'waiting' &&
       net.mode !== 'setup' &&
+      net.mode !== 'bot_setup' &&
       net.mode !== 'joining' &&
       net.mode !== 'editor'
   );
 }
 
 function getPremoveViewerColor() {
-  if (net.mode === 'online') return net.myColor;
+  if (net.mode === 'online' || net.mode === 'bot') return net.myColor;
   if (premoveLocalPhase === 'review' && (premoveLocalViewer === 'w' || premoveLocalViewer === 'b')) {
     return premoveLocalViewer;
   }
@@ -106,8 +108,8 @@ function getVisibleSquaresForFrame(frame, viewerColor, liveStateFallback = null)
 function canPlayerMovePiece(color) {
   if (!isViewingLive()) return false;
   if (gameState.status !== 'playing' || opponentDisconnected) return false;
-  if (net.mode === 'waiting' || net.mode === 'joining' || net.mode === 'setup') return false;
-  const isMyTurn = net.mode === 'online' ? gameState.turn === net.myColor : true;
+  if (net.mode === 'waiting' || net.mode === 'joining' || net.mode === 'setup' || net.mode === 'bot_setup') return false;
+  const isMyTurn = net.mode === 'online' || net.mode === 'bot' ? gameState.turn === net.myColor : true;
   if (!isMyTurn) return false;
   if (getVariantDef(gameState).premoveChess) {
     if (net.mode === 'local' && premoveLocalPhase !== 'play') return false;
@@ -132,7 +134,7 @@ function canPlayerMovePiece(color) {
 function canUsePremoveMode() {
   return (
     isViewingLive() &&
-    net.mode === 'online' &&
+    (net.mode === 'online' || net.mode === 'bot') &&
     gameState.status === 'playing' &&
     !opponentDisconnected &&
     !getVariantDef(gameState).premoveChess &&
@@ -245,7 +247,7 @@ function getDisplayedLegalMovesForSquare(state, r, c) {
   for (const col of ['w', 'b']) {
     const sqInfo = maskedState.secretQueens?.[col];
     if (sqInfo && !sqInfo.revealed) {
-      const shouldHide = net.mode === 'online' ? col !== net.myColor : true;
+      const shouldHide = net.mode === 'online' || net.mode === 'bot' ? col !== net.myColor : true;
       if (shouldHide) {
         maskedState.secretQueens[col] = {
           sq: null,
@@ -528,6 +530,46 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
     return;
   }
 
+  if (net.mode === 'bot') {
+    if (gameState.turn !== net.myColor) return;
+    const prevState = gameState;
+    const isPremoveVar = Boolean(getVariantDef(gameState).premoveChess);
+    const next = tryMakeMove(gameState, from, to, promotion);
+    if (next) {
+      gameState = next;
+      viewPly = gameState.moveHistory.length;
+      const latestFrame = gameState.historyFrames[gameState.historyFrames.length - 1];
+      if (isPremoveVar) {
+        premoveOutcomeNotice = describePremoveOutcomeForMover(latestFrame);
+      }
+      const allowAnim =
+        !latestFrame?.meta?.fizzled && (!viaDrag || Boolean(latestFrame?.meta?.intercepted));
+      if (allowAnim) {
+        queueSlideAnimationFromFrame(latestFrame);
+      }
+      if (fromPremove && typeof setTimeout === 'function') {
+        const snapPrev = prevState;
+        const snapNext = gameState;
+        setTimeout(() => playMoveFeedbackSound(snapPrev, snapNext, true), 40);
+      } else {
+        playMoveFeedbackSound(prevState, gameState, true);
+      }
+      if (!fromPremove) renderAll();
+      if (typeof scheduleBotActionIfNeeded === 'function') {
+        scheduleBotActionIfNeeded();
+      }
+    } else {
+      const pinTrigger = checkSecretQueenPinInteraction(gameState, from, to);
+      if (pinTrigger) {
+        revealSecretQueen(gameState, pinTrigger.secretColor);
+        setGameFeedback('Illegal move blocked: Secret Queen revealed!');
+        playSound('illegal');
+        renderAll();
+      }
+    }
+    return;
+  }
+
   if (net.mode === 'online') {
     if (net.role === 'host') {
       if (gameState.turn !== net.myColor) return;
@@ -661,6 +703,28 @@ function submitPlayerDrop(dropType, to, viaDrag = false, fromPremove = false) {
       viewPly = gameState.moveHistory.length;
       playMoveFeedbackSound(prevState, gameState, true);
       renderAll();
+    }
+    return;
+  }
+
+  if (net.mode === 'bot') {
+    if (gameState.turn !== net.myColor) return;
+    const prevState = gameState;
+    const next = tryMakeDrop(gameState, dropType, to);
+    if (next) {
+      gameState = next;
+      viewPly = gameState.moveHistory.length;
+      if (fromPremove && typeof setTimeout === 'function') {
+        const snapPrev = prevState;
+        const snapNext = gameState;
+        setTimeout(() => playMoveFeedbackSound(snapPrev, snapNext, true), 40);
+      } else {
+        playMoveFeedbackSound(prevState, gameState, true);
+      }
+      if (!fromPremove) renderAll();
+      if (typeof scheduleBotActionIfNeeded === 'function') {
+        scheduleBotActionIfNeeded();
+      }
     }
     return;
   }
@@ -1080,6 +1144,23 @@ function executePremovePassTurn() {
     return;
   }
 
+  if (net.mode === 'bot') {
+    if (gameState.turn !== net.myColor) return;
+    const prevState = gameState;
+    const next = applyPremovePassTurn(gameState);
+    if (next) {
+      gameState = next;
+      viewPly = gameState.moveHistory.length;
+      premoveOutcomeNotice = 'No legal premoves — turn passed.';
+      playMoveFeedbackSound(prevState, gameState, true);
+      renderAll();
+      if (typeof scheduleBotActionIfNeeded === 'function') {
+        scheduleBotActionIfNeeded();
+      }
+    }
+    return;
+  }
+
   if (net.mode === 'online') {
     if (gameState.turn !== net.myColor) return;
     if (net.role === 'host') {
@@ -1267,7 +1348,11 @@ function reconcileActivePremoveInteraction() {
 }
 
 function reconcileInteractionAfterTurnChange() {
-  if (gameState.status !== 'playing' || opponentDisconnected || net.mode !== 'online') {
+  if (
+    gameState.status !== 'playing' ||
+    opponentDisconnected ||
+    (net.mode !== 'online' && net.mode !== 'bot')
+  ) {
     premoveQueue = [];
     cancelActiveDrag();
     clearSelection();

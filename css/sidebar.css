@@ -1106,3 +1106,155 @@
   background: #312318;
   border-color: var(--var-premove-fg);
 }
+
+/* Play vs Bot Controls & Elo Selector */
+.idle-primary-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.btn-bot-launch {
+  background: #32312d;
+  border: 1px solid #524f49;
+  color: #f0eee9;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.btn-bot-launch:hover {
+  background: #3d3b36;
+  border-color: #6b675f;
+}
+
+.mode-badge.bot {
+  background: #2f2839;
+  border-color: #684f86;
+  color: #d8bdf7;
+}
+
+.bot-elo-box {
+  background: var(--bg-panel-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 9px 10px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.bot-elo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bot-elo-value {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.bot-elo-tier-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: #2c2b27;
+  border: 1px solid #494741;
+  color: var(--text-muted);
+}
+
+.bot-elo-tier-badge.is-god {
+  background: #3f2b1c;
+  border-color: #9e6532;
+  color: #f6b36b;
+}
+
+.bot-elo-slider {
+  width: 100%;
+  accent-color: var(--accent-green);
+  cursor: pointer;
+}
+
+.bot-elo-presets {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.bot-elo-preset {
+  padding: 5px 2px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bot-elo-preset:hover {
+  color: var(--text-main);
+  border-color: #5b5852;
+}
+
+.bot-elo-preset.active {
+  background: #2b3423;
+  border-color: var(--accent-green);
+  color: #ffffff;
+}
+
+.bot-elo-preset.bot-preset-god.active {
+  background: #3f2b1c;
+  border-color: #f3a15f;
+  color: #ffdfb8;
+}
+
+.bot-active-glyph {
+  color: #d8bdf7;
+  flex-shrink: 0;
+}
+
+.bot-elo-pill {
+  color: #f6cfa9;
+  background: #34281e;
+  border-color: #6b4b31;
+}
+
+.bot-live-elo-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.bot-live-elo-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.bot-live-tier {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-main);
+  min-width: 68px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.turn-pill.thinking {
+  background: #3f2b1c;
+  color: #f6cfa9;
+}

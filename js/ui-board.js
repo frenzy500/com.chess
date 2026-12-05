@@ -78,7 +78,7 @@ function renderBoard() {
 
   const showProjectedPremoves =
     viewingLive &&
-    net.mode === 'online' &&
+    (net.mode === 'online' || net.mode === 'bot') &&
     gameState.status === 'playing' &&
     !opponentDisconnected &&
     premoveQueue.length > 0;
@@ -150,10 +150,11 @@ function renderBoard() {
       !opponentDisconnected &&
       net.mode !== 'waiting' &&
       net.mode !== 'setup' &&
+      net.mode !== 'bot_setup' &&
       net.mode !== 'joining'
   );
   const diceEligibleSet = new Set();
-  if (isDiceLive && (net.mode !== 'online' || gameState.turn === net.myColor)) {
+  if (isDiceLive && ((net.mode !== 'online' && net.mode !== 'bot') || gameState.turn === net.myColor)) {
     for (let r = 0; r < BOARD_SIZE; r++) {
       for (let c = 0; c < BOARD_SIZE; c++) {
         if (gameState.board[r][c] && getLegalMovesForSquare(gameState, r, c).length > 0) {
@@ -234,7 +235,7 @@ function renderBoard() {
 
       if (viewingLive && gameState.status === 'secret_pick') {
         let pickColor = null;
-        if (net.mode === 'online') {
+        if (net.mode === 'online' || net.mode === 'bot') {
           pickColor = net.myColor;
         } else {
           pickColor = !gameState.secretQueens?.w?.picked ? 'w' : 'b';
@@ -312,7 +313,7 @@ function renderBoard() {
         if (getVariantDef(gameState).secretQueen && frame.secretQueens) {
           const sqObj = frame.secretQueens[pieceColor];
           if (sqObj && sqObj.sq && sqObj.sq.r === r && sqObj.sq.c === c && !sqObj.revealed) {
-            const isOwner = net.mode === 'online' && pieceColor === net.myColor;
+            const isOwner = (net.mode === 'online' || net.mode === 'bot') && pieceColor === net.myColor;
             if (isOwner) {
               const badge = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
               badge.setAttribute('class', 'secret-badge');
@@ -507,7 +508,7 @@ function renderPlayerBars() {
   let topLabel = '';
   let bottomLabel = '';
 
-  if (net.mode === 'online') {
+  if (net.mode === 'online' || net.mode === 'bot') {
     const topIsMe = topColor === net.myColor;
     topLabel = topIsMe ? net.myName : net.peerName;
     bottomLabel = !topIsMe ? net.myName : net.peerName;
@@ -518,16 +519,34 @@ function renderPlayerBars() {
 
   dom.topName.textContent = topLabel;
   dom.bottomName.textContent = bottomLabel;
-  setEloElement(dom.topElo, topLabel);
-  setEloElement(dom.bottomElo, bottomLabel);
+  if (net.mode === 'bot') {
+    const topIsBot = topColor === botRuntime.botColor;
+    if (topIsBot) {
+      if (dom.topElo) dom.topElo.textContent = `(${botRuntime.elo})`;
+      setEloElement(dom.bottomElo, bottomLabel);
+    } else {
+      setEloElement(dom.topElo, topLabel);
+      if (dom.bottomElo) dom.bottomElo.textContent = `(${botRuntime.elo})`;
+    }
+  } else {
+    setEloElement(dom.topElo, topLabel);
+    setEloElement(dom.bottomElo, bottomLabel);
+  }
 
   const activeGame =
     gameState.status === 'playing' &&
     !opponentDisconnected &&
     net.mode !== 'waiting' &&
-    net.mode !== 'setup';
+    net.mode !== 'setup' &&
+    net.mode !== 'bot_setup';
   dom.topTurn.classList.toggle('hidden', !(activeGame && gameState.turn === topColor));
   dom.bottomTurn.classList.toggle('hidden', !(activeGame && gameState.turn === bottomColor));
+  const topBotThinking = Boolean(net.mode === 'bot' && botRuntime.thinking && topColor === botRuntime.botColor);
+  const bottomBotThinking = Boolean(net.mode === 'bot' && botRuntime.thinking && bottomColor === botRuntime.botColor);
+  dom.topTurn.textContent = topBotThinking ? 'Thinking...' : 'Turn';
+  dom.topTurn.classList.toggle('thinking', topBotThinking);
+  dom.bottomTurn.textContent = bottomBotThinking ? 'Thinking...' : 'Turn';
+  dom.bottomTurn.classList.toggle('thinking', bottomBotThinking);
 
   if (dom.topPocket) dom.topPocket.classList.toggle('hidden', !showPockets);
   if (dom.bottomPocket) dom.bottomPocket.classList.toggle('hidden', !showPockets);
@@ -596,6 +615,8 @@ function renderStatusAndControls() {
   dom.gameSetup.classList.toggle('hidden', net.mode !== 'setup');
   dom.gameWaiting.classList.toggle('hidden', net.mode !== 'waiting');
   dom.gameConnected.classList.toggle('hidden', net.mode !== 'online');
+  if (dom.gameBotSetup) dom.gameBotSetup.classList.toggle('hidden', net.mode !== 'bot_setup');
+  if (dom.gameBotActive) dom.gameBotActive.classList.toggle('hidden', net.mode !== 'bot');
   if (dom.gameEditor) dom.gameEditor.classList.toggle('hidden', net.mode !== 'editor');
   if (dom.cancelJoinBtn) dom.cancelJoinBtn.classList.toggle('hidden', net.mode !== 'joining');
 
@@ -608,8 +629,10 @@ function renderStatusAndControls() {
 
   dom.localControls.classList.toggle('hidden', net.mode !== 'local');
   dom.onlineControls.classList.toggle('hidden', net.mode !== 'online');
+  if (dom.botControls) dom.botControls.classList.toggle('hidden', net.mode !== 'bot');
 
   dom.openSetupBtn.disabled = net.mode === 'joining';
+  if (dom.openBotSetupBtn) dom.openBotSetupBtn.disabled = net.mode === 'joining';
   dom.joinBtn.disabled = net.mode === 'joining';
   dom.joinInput.disabled = net.mode === 'joining';
   if (dom.pasteCodeBtn) dom.pasteCodeBtn.disabled = net.mode === 'joining';
@@ -626,9 +649,12 @@ function renderStatusAndControls() {
   const activeVariantKey =
     net.mode === 'setup' || net.mode === 'waiting'
       ? setupConfig.variant || 'standard'
-      : gameState.variant || 'standard';
+      : net.mode === 'bot_setup'
+        ? botConfig.variant || 'standard'
+        : gameState.variant || 'standard';
   const pillVDef = getVariantDef(activeVariantKey);
 
+  dom.modeBadge.classList.remove('online', 'bot');
   if (net.mode === 'online') {
     dom.modeBadge.textContent = opponentDisconnected ? 'Offline' : 'Online';
     dom.modeBadge.classList.toggle('online', !opponentDisconnected);
@@ -638,9 +664,21 @@ function renderStatusAndControls() {
       dom.activeVariantTag.textContent = vDef.name;
     }
     dom.activeTimeTag.textContent = tcSummary;
+  } else if (net.mode === 'bot' || net.mode === 'bot_setup') {
+    dom.modeBadge.textContent = 'Bot';
+    dom.modeBadge.classList.add('bot');
+    if (net.mode === 'bot') {
+      if (dom.botActiveEngine) dom.botActiveEngine.textContent = botRuntime.engineName;
+      if (dom.botActiveVariantTag) {
+        dom.botActiveVariantTag.dataset.variant = gameState.variant || 'standard';
+        dom.botActiveVariantTag.textContent = vDef.shortName || vDef.name;
+      }
+      if (dom.botActiveEloTag) dom.botActiveEloTag.textContent = `${botRuntime.elo} Elo`;
+      if (dom.botLiveEloSlider) dom.botLiveEloSlider.value = String(botRuntime.elo);
+      if (dom.botLiveTier) dom.botLiveTier.textContent = getBotTierLabel(botRuntime.elo);
+    }
   } else if (net.mode === 'waiting') {
     dom.modeBadge.textContent = 'Waiting';
-    dom.modeBadge.classList.remove('online');
     dom.codeDisplay.textContent = net.roomCode || '-----';
     const desc = clockState.timed
       ? `${clockState.minutes} min + ${clockState.incrementSec}s`
@@ -649,20 +687,18 @@ function renderStatusAndControls() {
     dom.waitingSummary.textContent = `${setupVDef.name} • ${desc} • Waiting for opponent`;
   } else if (net.mode === 'joining') {
     dom.modeBadge.textContent = 'Joining';
-    dom.modeBadge.classList.remove('online');
   } else if (net.mode === 'editor') {
     dom.modeBadge.textContent = 'Editor';
-    dom.modeBadge.classList.remove('online');
     if (dom.mobileModeBadge) dom.mobileModeBadge.textContent = 'Editor';
     syncEditorPanelUI();
   } else {
     dom.modeBadge.textContent = 'Local';
-    dom.modeBadge.classList.remove('online');
   }
 
   if (dom.mobileModeBadge) {
     dom.mobileModeBadge.textContent = dom.modeBadge.textContent;
     dom.mobileModeBadge.classList.toggle('online', dom.modeBadge.classList.contains('online'));
+    dom.mobileModeBadge.classList.toggle('bot', dom.modeBadge.classList.contains('bot'));
   }
 
   if (dom.mobileVariantPill) {
@@ -676,7 +712,7 @@ function renderStatusAndControls() {
   }
 
   const variantLocked =
-    net.mode === 'online' || net.mode === 'waiting' || net.mode === 'joining';
+    net.mode === 'online' || net.mode === 'bot' || net.mode === 'waiting' || net.mode === 'joining';
   if (dom.mobileVariantGrid) {
     for (const btn of dom.mobileVariantGrid.querySelectorAll('.variant-btn')) {
       btn.classList.toggle('active', btn.dataset.variant === activeVariantKey);
@@ -685,8 +721,10 @@ function renderStatusAndControls() {
   }
   if (dom.mobileVariantsHint) {
     dom.mobileVariantsHint.textContent = variantLocked
-      ? 'Locked during online game'
-      : net.mode === 'setup'
+      ? net.mode === 'bot'
+        ? 'Locked during bot match'
+        : 'Locked during online game'
+      : net.mode === 'setup' || net.mode === 'bot_setup'
         ? 'Tap variant to select • (i) for rules'
         : 'Tap to switch local board • (i) for rules';
   }
@@ -730,8 +768,10 @@ function renderStatusAndControls() {
     statusText = 'Secret Queen Setup: choose your hidden Queen pawn!';
   } else if (gameState.status === 'playing') {
     const sideLabel = gameState.turn === 'w' ? 'White' : 'Black';
-    if (vDef.premoveChess) {
-      if (net.mode === 'online') {
+    if (net.mode === 'bot' && botRuntime.thinking && gameState.turn === botRuntime.botColor) {
+      statusText = `${botRuntime.engineName} (${botRuntime.elo}) is thinking...`;
+    } else if (vDef.premoveChess) {
+      if (net.mode === 'online' || net.mode === 'bot') {
         if (premovePendingMove) {
           statusText = 'Locking in move...';
         } else if (gameState.turn === net.myColor) {
@@ -740,7 +780,10 @@ function renderStatusAndControls() {
               ? `Your turn (${sideLabel}) • Opponent's move hidden`
               : `Your turn (${sideLabel}) • Lock in Move 1`;
         } else {
-          statusText = `Opponent's turn (${sideLabel})`;
+          statusText =
+            net.mode === 'bot'
+              ? `${botRuntime.engineName}'s turn (${sideLabel})`
+              : `Opponent's turn (${sideLabel})`;
         }
       } else if (premoveLocalPhase === 'review') {
         const moverLabel = premoveLocalViewer === 'w' ? 'White' : 'Black';
@@ -753,8 +796,13 @@ function renderStatusAndControls() {
             ? `${sideLabel} to move • Opponent's move hidden`
             : `${sideLabel} to move • Lock in Move 1`;
       }
-    } else if (net.mode === 'online') {
-      const turnText = gameState.turn === net.myColor ? 'Your turn' : "Opponent's turn";
+    } else if (net.mode === 'online' || net.mode === 'bot') {
+      const turnText =
+        gameState.turn === net.myColor
+          ? 'Your turn'
+          : net.mode === 'bot'
+            ? `${botRuntime.engineName}'s turn`
+            : "Opponent's turn";
       statusText = `${turnText} (${sideLabel})`;
       if (premoveQueue.length === 1) {
         statusText += ' • 1 premove queued';
@@ -807,7 +855,7 @@ function renderStatusAndControls() {
   dom.statusBanner.textContent = statusText;
 
   const hasActivePremoves =
-    net.mode === 'online' &&
+    (net.mode === 'online' || net.mode === 'bot') &&
     gameState.status === 'playing' &&
     !opponentDisconnected &&
     premoveQueue.length > 0;
@@ -851,7 +899,7 @@ function renderStatusAndControls() {
     const inPick = gameState.status === 'secret_pick';
     dom.secretPickBar.classList.toggle('hidden', !inPick);
     if (inPick) {
-      if (net.mode === 'online') {
+      if (net.mode === 'online' || net.mode === 'bot') {
         const mySQ = gameState.secretQueens?.[net.myColor];
         if (mySQ && mySQ.picked) {
           dom.secretPickText.textContent = 'Secret Queen confirmed! Waiting for opponent...';
@@ -892,7 +940,10 @@ function renderStatusAndControls() {
   if (dom.mobWaitingActions) dom.mobWaitingActions.classList.toggle('hidden', net.mode !== 'waiting');
   if (dom.mobJoiningActions) dom.mobJoiningActions.classList.toggle('hidden', net.mode !== 'joining');
   if (dom.mobSetupActions) {
-    dom.mobSetupActions.classList.toggle('hidden', net.mode !== 'setup' && net.mode !== 'editor');
+    dom.mobSetupActions.classList.toggle(
+      'hidden',
+      net.mode !== 'setup' && net.mode !== 'bot_setup' && net.mode !== 'editor'
+    );
   }
   if (dom.mobSetupBackBtn) {
     dom.mobSetupBackBtn.textContent = net.mode === 'editor' ? 'Exit Editor' : 'Back';
@@ -902,9 +953,18 @@ function renderStatusAndControls() {
     dom.mobCopyLinkBtn.textContent = canNativeShare ? 'Copy' : 'Copy Link';
   }
   if (dom.mobOnlineActions) dom.mobOnlineActions.classList.toggle('hidden', net.mode !== 'online');
+  if (dom.mobBotActions) dom.mobBotActions.classList.toggle('hidden', net.mode !== 'bot');
   if (dom.mobPlayFriendBtn) {
     dom.mobPlayFriendBtn.disabled = net.mode === 'joining';
-    dom.mobPlayFriendBtn.textContent = 'Play Friend';
+    dom.mobPlayFriendBtn.textContent = 'Friend';
+  }
+  if (dom.mobPlayBotBtn) {
+    dom.mobPlayBotBtn.disabled = net.mode === 'joining';
+  }
+  if (net.mode === 'bot') {
+    const botGamePlaying = gameState.status === 'playing';
+    if (dom.botResignBtn) dom.botResignBtn.disabled = !botGamePlaying;
+    if (dom.mobBotResignBtn) dom.mobBotResignBtn.disabled = !botGamePlaying;
   }
 
   // Online Action Buttons (Offer Draw, Resign, Rematch)
@@ -1050,6 +1110,7 @@ function renderPremoveChessUI() {
   const inMatchView =
     isPremoveVar &&
     net.mode !== 'setup' &&
+    net.mode !== 'bot_setup' &&
     net.mode !== 'waiting' &&
     net.mode !== 'joining' &&
     net.mode !== 'editor';
@@ -1202,13 +1263,13 @@ function stepHistoryTo(targetPly) {
 
 function buildPGNString() {
   const whiteName =
-    net.mode === 'online'
+    net.mode === 'online' || net.mode === 'bot'
       ? net.myColor === 'w'
         ? net.myName
         : net.peerName
       : `${net.myName}`;
   const blackName =
-    net.mode === 'online'
+    net.mode === 'online' || net.mode === 'bot'
       ? net.myColor === 'b'
         ? net.myName
         : net.peerName

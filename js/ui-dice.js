@@ -148,7 +148,8 @@ function canCurrentUserRollDice() {
     return false;
   }
   if (!gameState.dice || gameState.dice.rolled !== false) return false;
-  if (net.mode === 'online' && gameState.turn !== net.myColor) return false;
+  if (net.mode === 'bot_setup') return false;
+  if ((net.mode === 'online' || net.mode === 'bot') && gameState.turn !== net.myColor) return false;
   return true;
 }
 
@@ -302,7 +303,13 @@ function executeDicePassTurn() {
   }
   clearSelection();
   playSound('turnPass');
+  if (net.mode === 'bot') {
+    reconcileInteractionAfterTurnChange();
+  }
   renderAll();
+  if (net.mode === 'bot' && typeof scheduleBotActionIfNeeded === 'function') {
+    scheduleBotActionIfNeeded();
+  }
 }
 
 function scheduleDiceAutoPassIfNeeded() {

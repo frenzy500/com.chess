@@ -39,6 +39,7 @@ function renderSchrodingerSideCard(displayState, sideColor, isBottomSide) {
     displayState.turn === sideColor &&
     isViewingLive() &&
     net.mode !== 'setup' &&
+    net.mode !== 'bot_setup' &&
     !editorState.active;
 
   const card = document.createElement('div');
@@ -59,7 +60,7 @@ function renderSchrodingerSideCard(displayState, sideColor, isBottomSide) {
 
   const nameSpan = document.createElement('span');
   nameSpan.className = 'sch-side-name';
-  if (net.mode === 'online') {
+  if (net.mode === 'online' || net.mode === 'bot') {
     nameSpan.textContent = sideColor === net.myColor ? 'You' : net.peerName || 'Opponent';
   } else {
     nameSpan.textContent = sideColor === 'w' ? 'White' : 'Black';
@@ -206,14 +207,14 @@ function renderSchrodingerBar() {
   if (typeof document !== 'undefined' && document.body) {
     const vDef = getVariantDef(gameState);
     const activeSchrodingerMode = Boolean(
-      vDef.schrodinger && net.mode !== 'setup' && !editorState.active
+      vDef.schrodinger && net.mode !== 'setup' && net.mode !== 'bot_setup' && !editorState.active
     );
     document.body.classList.toggle('schrodinger-mode', activeSchrodingerMode);
   }
   if (!dom.schrodingerBar || !dom.schrodingerSides) return;
 
   const vDef = getVariantDef(gameState);
-  if (!vDef.schrodinger || net.mode === 'setup' || editorState.active) {
+  if (!vDef.schrodinger || net.mode === 'setup' || net.mode === 'bot_setup' || editorState.active) {
     dom.schrodingerBar.classList.add('hidden');
     return;
   }

@@ -26,12 +26,36 @@ let guestReconnectAttempts = 0;
 let guestReconnectTimer = null;
 
 const setupConfig = {
-  variant: 'standard', // 'standard' | 'cannibal' | 'crazyhouse' | 'fog' | 'secret'
+  variant: 'standard', // 'standard' | 'cannibal' | 'crazyhouse' | 'fog' | 'secret' | 'dice' | 'schrodinger' | 'premove'
   timed: true,
   minutes: 10,         // 1..60 minutes
   incrementSec: 5,     // 0..60 seconds gained per turn
   sidePref: 'w',       // 'w' | 'random' | 'b'
   customState: null    // Custom position configuration if set from editor
+};
+
+const botConfig = {
+  variant: 'standard',
+  elo: 1500,           // 400..3200
+  sidePref: 'w',       // 'w' | 'random' | 'b'
+  customState: null
+};
+
+const botRuntime = {
+  active: false,
+  thinking: false,
+  botColor: 'b',
+  elo: 1500,
+  engineName: 'Stockfish 19',
+  lastDepth: 0,
+  reqId: 0,
+  sf19Worker: null,
+  sf19Ready: false,
+  sfMvWorker: null,
+  sfMvReady: false,
+  tier2Worker: null,
+  thinkTimer: null,
+  diceDelayTimer: null
 };
 
 const clockState = {

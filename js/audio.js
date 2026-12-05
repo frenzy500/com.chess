@@ -198,7 +198,7 @@ function playMoveFeedbackSound(prevState, nextState, isMyMove) {
 
   if (getVariantDef(nextState).fogOfWar) {
     if (!isMyMove) {
-      const viewer = net.mode === 'online' ? net.myColor : nextState.turn;
+      const viewer = net.mode === 'online' || net.mode === 'bot' ? net.myColor : nextState.turn;
       const vis = computeVisibleSquares(nextState, viewer);
       const to = nextState.lastMove?.to;
       if (to && vis.has(`${to.r},${to.c}`) && meta?.isCapture) {

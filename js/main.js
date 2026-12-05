@@ -223,6 +223,36 @@ function cacheDom() {
   dom.premoveActionText = document.getElementById('premove-action-text');
   dom.premovePassTurnBtn = document.getElementById('premove-pass-turn-btn');
   dom.premoveHandoffBtn = document.getElementById('premove-handoff-btn');
+
+  dom.openBotSetupBtn = document.getElementById('open-bot-setup-btn');
+  dom.gameBotSetup = document.getElementById('game-bot-setup');
+  dom.botSetupBackBtn = document.getElementById('bot-setup-back-btn');
+  dom.botVariantGrid = document.getElementById('bot-variant-grid');
+  dom.botEloValue = document.getElementById('bot-elo-value');
+  dom.botEloTierBadge = document.getElementById('bot-elo-tier-badge');
+  dom.botEloSlider = document.getElementById('bot-elo-slider');
+  dom.botEloPresets = document.getElementById('bot-elo-presets');
+  dom.botSideButtons = document.getElementById('bot-side-buttons');
+  dom.startBotGameBtn = document.getElementById('start-bot-game-btn');
+
+  dom.gameBotActive = document.getElementById('game-bot-active');
+  dom.botActiveEngine = document.getElementById('bot-active-engine');
+  dom.botActiveVariantTag = document.getElementById('bot-active-variant-tag');
+  dom.botActiveEloTag = document.getElementById('bot-active-elo-tag');
+  dom.botLeaveBtn = document.getElementById('bot-leave-btn');
+  dom.botLiveEloSlider = document.getElementById('bot-live-elo-slider');
+  dom.botLiveTier = document.getElementById('bot-live-tier');
+  dom.botControls = document.getElementById('bot-controls');
+  dom.botResignBtn = document.getElementById('bot-resign-btn');
+  dom.botFlipBtn = document.getElementById('bot-flip-btn');
+  dom.botRematchBtn = document.getElementById('bot-rematch-btn');
+
+  dom.mobPlayBotBtn = document.getElementById('mob-play-bot-btn');
+  dom.mobBotActions = document.getElementById('mob-bot-actions');
+  dom.mobBotResignBtn = document.getElementById('mob-bot-resign-btn');
+  dom.mobBotRematchBtn = document.getElementById('mob-bot-rematch-btn');
+  dom.mobBotLeaveBtn = document.getElementById('mob-bot-leave-btn');
+  dom.editorPlayBotBtn = document.getElementById('editor-play-bot-btn');
 }
 
 function initUI() {
@@ -238,6 +268,8 @@ function initUI() {
     if (savedSound === '0') soundEnabled = false;
     const savedAutoRoll = localStorage.getItem('chess_dice_autoroll');
     if (savedAutoRoll === '1') diceAutoRollEnabled = true;
+    const savedBotElo = localStorage.getItem('chess_bot_elo');
+    if (savedBotElo) botConfig.elo = clampBotElo(Number(savedBotElo));
   } catch (_) {}
   if (dom.diceAutoRollToggle) {
     dom.diceAutoRollToggle.checked = diceAutoRollEnabled;
@@ -379,12 +411,25 @@ function initUI() {
         togglePinnedVariantTooltip(infoDot);
         return;
       }
-      if (net.mode === 'online' || net.mode === 'waiting' || net.mode === 'joining') return;
+      if (net.mode === 'online' || net.mode === 'bot' || net.mode === 'waiting' || net.mode === 'joining') return;
       const btn = e.target?.closest ? e.target.closest('.variant-btn') : null;
       if (!btn) return;
       const v = btn.dataset.variant;
       if (!v || !Object.prototype.hasOwnProperty.call(VARIANT_DEFS, v)) return;
       hideVariantTooltip();
+      if (net.mode === 'bot_setup') {
+        botConfig.variant = v;
+        botConfig.customState = null;
+        if (gameState.moveHistory.length === 0) {
+          clearBoardTransientUI();
+          gameState = createInitialState(v);
+          viewPly = 0;
+        }
+        syncBotSetupPanelUI();
+        renderAll();
+        setMobileTab('play');
+        return;
+      }
       setupConfig.variant = v;
       setupConfig.customState = null;
       if (net.mode === 'setup') {
@@ -443,6 +488,100 @@ function initUI() {
   };
 
   dom.setupBackBtn.addEventListener('click', exitSetupToLocal);
+
+  if (dom.openBotSetupBtn) {
+    dom.openBotSetupBtn.addEventListener('click', () => {
+      setMobileTab('play');
+      openBotSetupPanel(false);
+    });
+  }
+  if (dom.mobPlayBotBtn) {
+    dom.mobPlayBotBtn.addEventListener('click', () => {
+      setMobileTab('play');
+      openBotSetupPanel(false);
+    });
+  }
+  if (dom.botSetupBackBtn) {
+    dom.botSetupBackBtn.addEventListener('click', exitSetupToLocal);
+  }
+  if (dom.botVariantGrid) {
+    dom.botVariantGrid.addEventListener('click', (e) => {
+      const btn = e.target?.closest ? e.target.closest('.variant-btn') : null;
+      if (!btn) return;
+      const v = btn.dataset.variant;
+      if (v && Object.prototype.hasOwnProperty.call(VARIANT_DEFS, v)) {
+        botConfig.variant = v;
+        if (gameState.moveHistory.length === 0 && !botConfig.customState) {
+          clearBoardTransientUI();
+          gameState = createInitialState(v);
+          viewPly = 0;
+        }
+        syncBotSetupPanelUI();
+        renderAll();
+      }
+    });
+  }
+  if (dom.botEloSlider) {
+    dom.botEloSlider.addEventListener('input', () => {
+      botConfig.elo = clampBotElo(dom.botEloSlider.value);
+      try {
+        localStorage.setItem('chess_bot_elo', String(botConfig.elo));
+      } catch (_) {}
+      syncBotSetupPanelUI();
+    });
+  }
+  if (dom.botEloPresets) {
+    dom.botEloPresets.addEventListener('click', (e) => {
+      const chip = e.target?.closest ? e.target.closest('.bot-elo-preset') : null;
+      if (!chip) return;
+      botConfig.elo = clampBotElo(chip.dataset.elo);
+      try {
+        localStorage.setItem('chess_bot_elo', String(botConfig.elo));
+      } catch (_) {}
+      syncBotSetupPanelUI();
+    });
+  }
+  if (dom.botSideButtons) {
+    dom.botSideButtons.addEventListener('click', (e) => {
+      const btn = e.target?.closest ? e.target.closest('.side-btn') : null;
+      if (!btn) return;
+      botConfig.sidePref = btn.dataset.side || 'w';
+      syncBotSetupPanelUI();
+    });
+  }
+  if (dom.startBotGameBtn) {
+    dom.startBotGameBtn.addEventListener('click', () => startBotMatch(false));
+  }
+  if (dom.botLiveEloSlider) {
+    dom.botLiveEloSlider.addEventListener('input', () => {
+      setBotLiveElo(dom.botLiveEloSlider.value);
+    });
+  }
+  if (dom.botResignBtn) {
+    dom.botResignBtn.addEventListener('click', handleBotResign);
+  }
+  if (dom.mobBotResignBtn) {
+    dom.mobBotResignBtn.addEventListener('click', handleBotResign);
+  }
+  if (dom.botRematchBtn) {
+    dom.botRematchBtn.addEventListener('click', () => startBotMatch(true));
+  }
+  if (dom.mobBotRematchBtn) {
+    dom.mobBotRematchBtn.addEventListener('click', () => startBotMatch(true));
+  }
+  if (dom.botLeaveBtn) {
+    dom.botLeaveBtn.addEventListener('click', () => goHome(true));
+  }
+  if (dom.mobBotLeaveBtn) {
+    dom.mobBotLeaveBtn.addEventListener('click', () => goHome(true));
+  }
+  if (dom.botFlipBtn) {
+    dom.botFlipBtn.addEventListener('click', () => {
+      boardFlipped = !boardFlipped;
+      positionPromotionMenu();
+      renderAll();
+    });
+  }
 
   if (dom.setupVariantGrid) {
     dom.setupVariantGrid.addEventListener('click', (e) => {
@@ -730,6 +869,9 @@ function initUI() {
   if (dom.editorPlayLocalBtn) {
     dom.editorPlayLocalBtn.addEventListener('click', startLocalGameFromEditor);
   }
+  if (dom.editorPlayBotBtn) {
+    dom.editorPlayBotBtn.addEventListener('click', startBotGameFromEditor);
+  }
   if (dom.editorPlayOnlineBtn) {
     dom.editorPlayOnlineBtn.addEventListener('click', startOnlineGameFromEditor);
   }
@@ -826,7 +968,23 @@ function initUI() {
       if (secretPickCol === null) return;
       if (gameState.status !== 'secret_pick') return;
 
-      if (net.mode === 'online') {
+      if (net.mode === 'bot') {
+        assignSecretQueen(gameState, net.myColor, secretPickCol);
+        secretPickCol = null;
+        if (!gameState.secretQueens[botRuntime.botColor]?.picked) {
+          assignSecretQueen(
+            gameState,
+            botRuntime.botColor,
+            pickBotSecretQueenCol(gameState, botRuntime.botColor)
+          );
+        }
+        if (gameState.secretQueens.w.picked && gameState.secretQueens.b.picked) {
+          gameState.status = 'playing';
+          playSound('gameStart');
+        }
+        renderAll();
+        scheduleBotActionIfNeeded();
+      } else if (net.mode === 'online') {
         if (net.role === 'host') {
           assignSecretQueen(gameState, net.myColor, secretPickCol);
           secretPickCol = null;
@@ -1074,6 +1232,21 @@ if (typeof module !== 'undefined' && module.exports) {
     applyPremoveChessMove,
     applyPremovePassTurn,
     describePremoveOutcomeForMover,
-    advancePremoveLocalPhase
+    advancePremoveLocalPhase,
+    BOT_ELO_MIN,
+    BOT_ELO_MAX,
+    BOT_ELO_DEFAULT,
+    clampBotElo,
+    getBotTierLabel,
+    getBotEngineName,
+    usesWasmUciEngine,
+    stateToFEN,
+    parseUciMoveForState,
+    getBotUciSettings,
+    selectBotMoveByElo,
+    findBestTier2BotMove,
+    pickBotSecretQueenCol,
+    botConfig,
+    botRuntime
   };
 }

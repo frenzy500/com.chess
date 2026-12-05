@@ -7,12 +7,12 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <title>Chess — Instant Multiplayer Chess</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23739552'/%3E%3Crect x='4' y='4' width='12' height='12' rx='1' fill='%23ebecd0'/%3E%3Crect x='16' y='16' width='12' height='12' rx='1' fill='%23ebecd0'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/base.css?v=20261202a">
-  <link rel="stylesheet" href="css/board.css?v=20261202a">
-  <link rel="stylesheet" href="css/sidebar.css?v=20261202a">
-  <link rel="stylesheet" href="css/chat.css?v=20261202a">
-  <link rel="stylesheet" href="css/editor.css?v=20261202a">
-  <link rel="stylesheet" href="css/responsive.css?v=20261202a">
+  <link rel="stylesheet" href="css/base.css?v=20261205a">
+  <link rel="stylesheet" href="css/board.css?v=20261205a">
+  <link rel="stylesheet" href="css/sidebar.css?v=20261205a">
+  <link rel="stylesheet" href="css/chat.css?v=20261205a">
+  <link rel="stylesheet" href="css/editor.css?v=20261205a">
+  <link rel="stylesheet" href="css/responsive.css?v=20261205a">
 </head>
 <body>
   <!-- Inline Vector Icon Sprite (Font Awesome 6 Free Solid CC-BY-4.0 & Game-Icons CC-BY-3.0) -->
@@ -74,6 +74,11 @@
     </symbol>
     <symbol id="icon-trash" viewBox="0 0 24 24">
       <path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M3 6h18m-2 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m-6 5v6m4-6v6"/>
+    </symbol>
+    <symbol id="icon-bot" viewBox="0 0 24 24">
+      <rect x="4" y="8" width="16" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="2"/>
+      <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 4v4M9 13h.01M15 13h.01M9.5 16.5h5M2 13h2M20 13h2"/>
+      <circle cx="12" cy="3" r="1.3" fill="currentColor"/>
     </symbol>
   </svg>
 
@@ -297,7 +302,14 @@
           <div class="mobile-main-actions" id="mob-local-actions">
             <button type="button" class="btn btn-secondary btn-mob" id="mob-reset-btn">Reset</button>
             <button type="button" class="btn btn-secondary btn-mob" id="mob-custom-position-btn" title="Custom Board Editor">Custom</button>
-            <button type="button" class="btn btn-primary btn-mob" id="mob-play-friend-btn">Play Friend</button>
+            <button type="button" class="btn btn-secondary btn-mob" id="mob-play-bot-btn" title="Play against Chess Engine">Bot</button>
+            <button type="button" class="btn btn-primary btn-mob" id="mob-play-friend-btn">Friend</button>
+          </div>
+
+          <div class="mobile-main-actions hidden" id="mob-bot-actions">
+            <button type="button" class="btn btn-secondary btn-mob" id="mob-bot-resign-btn">Resign</button>
+            <button type="button" class="btn btn-primary btn-mob" id="mob-bot-rematch-btn">Rematch</button>
+            <button type="button" class="btn btn-leave-danger btn-mob" id="mob-bot-leave-btn">Exit</button>
           </div>
 
           <div class="mobile-main-actions hidden" id="mob-waiting-actions">
@@ -392,11 +404,17 @@
           <span class="elo-preview" id="elo-preview">(0)</span>
         </div>
 
-        <!-- View 1: Idle (Create Game or Join Game) -->
+        <!-- View 1: Idle (Create Game, Play vs Bot, or Join Game) -->
         <div id="game-idle">
-          <button type="button" class="btn btn-primary btn-block btn-lg-touch" id="open-setup-btn">
-            Create Online Game
-          </button>
+          <div class="idle-primary-actions">
+            <button type="button" class="btn btn-primary btn-block btn-lg-touch" id="open-setup-btn">
+              Create Online Game
+            </button>
+            <button type="button" class="btn btn-bot-launch btn-block btn-lg-touch" id="open-bot-setup-btn">
+              <svg width="16" height="16" aria-hidden="true"><use href="#icon-bot"></use></svg>
+              <span>Play vs Bot</span>
+            </button>
+          </div>
           <div class="divider"><span>or join friend's code</span></div>
           <form class="join-row" id="join-game-form" autocomplete="off">
             <div class="code-input-wrap">
@@ -566,6 +584,129 @@
           </div>
         </div>
 
+        <!-- View 4B: Bot Match Setup (Variant, Elo Slider & Side) -->
+        <div id="game-bot-setup" class="hidden">
+          <div class="setup-top-row">
+            <span class="setup-heading">Play vs Bot</span>
+            <button type="button" class="link-btn" id="bot-setup-back-btn">Back</button>
+          </div>
+
+          <div class="variant-grid" id="bot-variant-grid" role="group" aria-label="Choose bot variant">
+            <button type="button" class="variant-btn active" data-variant="standard">
+              <span class="variant-icon-badge" data-variant="standard" aria-hidden="true">
+                <svg class="variant-glyph"><use href="#icon-variant-standard"></use></svg>
+              </span>
+              <span class="variant-card-title">Standard</span>
+            </button>
+            <button type="button" class="variant-btn" data-variant="cannibal">
+              <span class="variant-icon-badge" data-variant="cannibal" aria-hidden="true">
+                <svg class="variant-glyph"><use href="#icon-variant-cannibal"></use></svg>
+              </span>
+              <span class="variant-card-title">Cannibal</span>
+            </button>
+            <button type="button" class="variant-btn" data-variant="crazyhouse">
+              <span class="variant-icon-badge" data-variant="crazyhouse" aria-hidden="true">
+                <svg class="variant-glyph"><use href="#icon-variant-crazyhouse"></use></svg>
+              </span>
+              <span class="variant-card-title">Crazyhouse</span>
+            </button>
+            <button type="button" class="variant-btn" data-variant="fog">
+              <span class="variant-icon-badge" data-variant="fog" aria-hidden="true">
+                <svg class="variant-glyph"><use href="#icon-variant-fog"></use></svg>
+              </span>
+              <span class="variant-card-title">Fog of War</span>
+            </button>
+            <button type="button" class="variant-btn" data-variant="secret">
+              <span class="variant-icon-badge" data-variant="secret" aria-hidden="true">
+                <svg class="variant-glyph"><use href="#icon-variant-secret"></use></svg>
+              </span>
+              <span class="variant-card-title">Secret Queen</span>
+            </button>
+            <button type="button" class="variant-btn" data-variant="dice">
+              <span class="variant-icon-badge" data-variant="dice" aria-hidden="true">
+                <svg class="variant-glyph"><use href="#icon-variant-dice"></use></svg>
+              </span>
+              <span class="variant-card-title">Dice Chess</span>
+            </button>
+            <button type="button" class="variant-btn" data-variant="schrodinger">
+              <span class="variant-icon-badge" data-variant="schrodinger" aria-hidden="true">
+                <svg class="variant-glyph"><use href="#icon-variant-schrodinger"></use></svg>
+              </span>
+              <span class="variant-card-title">Schr&ouml;dinger</span>
+            </button>
+            <button type="button" class="variant-btn" data-variant="premove">
+              <span class="variant-icon-badge" data-variant="premove" aria-hidden="true">
+                <svg class="variant-glyph"><use href="#icon-variant-premove"></use></svg>
+              </span>
+              <span class="variant-card-title">Premove</span>
+            </button>
+          </div>
+
+          <div class="bot-elo-box">
+            <div class="bot-elo-head">
+              <span class="bot-elo-value" id="bot-elo-value">1500 Elo</span>
+              <span class="bot-elo-tier-badge" id="bot-elo-tier-badge">Advanced &bull; Stockfish 19</span>
+            </div>
+            <input
+              type="range"
+              class="bot-elo-slider"
+              id="bot-elo-slider"
+              min="400"
+              max="3200"
+              step="50"
+              value="1500"
+              aria-label="Bot Elo Strength"
+            >
+            <div class="bot-elo-presets" id="bot-elo-presets" role="group" aria-label="Bot Elo presets">
+              <button type="button" class="bot-elo-preset" data-elo="500">500</button>
+              <button type="button" class="bot-elo-preset" data-elo="1000">1000</button>
+              <button type="button" class="bot-elo-preset active" data-elo="1500">1500</button>
+              <button type="button" class="bot-elo-preset" data-elo="2200">2200</button>
+              <button type="button" class="bot-elo-preset bot-preset-god" data-elo="3200">3200 God</button>
+            </div>
+          </div>
+
+          <div class="side-row">
+            <span class="side-label">Play as</span>
+            <div class="side-buttons" id="bot-side-buttons" role="group" aria-label="Choose your color against bot">
+              <button type="button" class="side-btn active" data-side="w">White</button>
+              <button type="button" class="side-btn" data-side="random">Random</button>
+              <button type="button" class="side-btn" data-side="b">Black</button>
+            </div>
+          </div>
+
+          <button type="button" class="btn btn-primary btn-block btn-lg-touch" id="start-bot-game-btn">
+            Start Bot Match
+          </button>
+        </div>
+
+        <!-- View 4C: Active Bot Match -->
+        <div id="game-bot-active" class="hidden">
+          <div class="connected-row">
+            <div class="connected-info">
+              <svg width="14" height="14" class="bot-active-glyph" aria-hidden="true"><use href="#icon-bot"></use></svg>
+              <strong id="bot-active-engine">Stockfish 19</strong>
+              <span class="locked-tag variant-tag" id="bot-active-variant-tag" data-variant="standard">Standard</span>
+              <span class="locked-tag bot-elo-pill" id="bot-active-elo-tag">1500</span>
+            </div>
+            <button type="button" class="btn btn-leave-danger btn-sm" id="bot-leave-btn">Exit</button>
+          </div>
+          <div class="bot-live-elo-row">
+            <label class="bot-live-elo-label" for="bot-live-elo-slider">Elo</label>
+            <input
+              type="range"
+              class="bot-elo-slider"
+              id="bot-live-elo-slider"
+              min="400"
+              max="3200"
+              step="50"
+              value="1500"
+              aria-label="Adjust Bot Elo live"
+            >
+            <span class="bot-live-tier" id="bot-live-tier">Advanced</span>
+          </div>
+        </div>
+
         <!-- View 5: Custom Position / Board Editor -->
         <div id="game-editor" class="hidden">
           <div class="setup-top-row">
@@ -687,6 +828,9 @@
           <div class="editor-play-group">
             <button type="button" class="btn btn-primary btn-block btn-lg-touch" id="editor-play-local-btn">
               Play Locally from Position
+            </button>
+            <button type="button" class="btn btn-bot-launch btn-block btn-lg-touch" id="editor-play-bot-btn">
+              Play vs Bot from Position
             </button>
             <button type="button" class="btn btn-secondary btn-block" id="editor-play-online-btn">
               Create Online Game from Position
@@ -896,6 +1040,12 @@
           <button type="button" class="btn btn-secondary btn-compact" id="resign-btn">Resign</button>
           <button type="button" class="btn btn-primary btn-compact" id="rematch-btn" disabled>Rematch</button>
         </div>
+
+        <div class="controls-row hidden" id="bot-controls">
+          <button type="button" class="btn btn-secondary btn-compact" id="bot-resign-btn">Resign</button>
+          <button type="button" class="btn btn-secondary btn-compact" id="bot-flip-btn">Flip Board</button>
+          <button type="button" class="btn btn-primary btn-compact" id="bot-rematch-btn">Rematch</button>
+        </div>
       </footer>
     </aside>
   </main>
@@ -926,23 +1076,25 @@
     src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"
     onerror="var s=document.createElement('script');s.src='https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';document.head.appendChild(s);"
   ></script>
-  <script src="js/variants.js?v=20261202a"></script>
-  <script src="js/schrodinger.js?v=20261202a"></script>
-  <script src="js/premove-chess.js?v=20261202a"></script>
-  <script src="js/engine.js?v=20261202a"></script>
-  <script src="js/audio.js?v=20261202a"></script>
-  <script src="js/pieces.js?v=20261202a"></script>
-  <script src="js/state.js?v=20261202a"></script>
-  <script src="js/network-codec.js?v=20261202a"></script>
-  <script src="js/network-transport.js?v=20261202a"></script>
-  <script src="js/network-session.js?v=20261202a"></script>
-  <script src="js/ui-premoves.js?v=20261202a"></script>
-  <script src="js/ui-input.js?v=20261202a"></script>
-  <script src="js/ui-board.js?v=20261202a"></script>
-  <script src="js/ui-dice.js?v=20261202a"></script>
-  <script src="js/ui-schrodinger.js?v=20261202a"></script>
-  <script src="js/ui-chat.js?v=20261202a"></script>
-  <script src="js/ui-panels.js?v=20261202a"></script>
-  <script src="js/main.js?v=20261202a"></script>
+  <script src="js/variants.js?v=20261205a"></script>
+  <script src="js/schrodinger.js?v=20261205a"></script>
+  <script src="js/premove-chess.js?v=20261205a"></script>
+  <script src="js/engine.js?v=20261205a"></script>
+  <script src="js/bot-search.js?v=20261205a"></script>
+  <script src="js/audio.js?v=20261205a"></script>
+  <script src="js/pieces.js?v=20261205a"></script>
+  <script src="js/state.js?v=20261205a"></script>
+  <script src="js/network-codec.js?v=20261205a"></script>
+  <script src="js/network-transport.js?v=20261205a"></script>
+  <script src="js/network-session.js?v=20261205a"></script>
+  <script src="js/ui-premoves.js?v=20261205a"></script>
+  <script src="js/ui-input.js?v=20261205a"></script>
+  <script src="js/ui-board.js?v=20261205a"></script>
+  <script src="js/ui-dice.js?v=20261205a"></script>
+  <script src="js/ui-schrodinger.js?v=20261205a"></script>
+  <script src="js/ui-chat.js?v=20261205a"></script>
+  <script src="js/ui-panels.js?v=20261205a"></script>
+  <script src="js/bot-controller.js?v=20261205a"></script>
+  <script src="js/main.js?v=20261205a"></script>
 </body>
 </html>
