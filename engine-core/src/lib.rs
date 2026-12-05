@@ -264,6 +264,94 @@ pub extern "C" fn search_position(
 }
 
 #[no_mangle]
+pub extern "C" fn search_secret_belief(
+    payload_len: usize,
+    max_depth: u32,
+    time_ms: u32,
+    multi_pv: u32,
+    w_sq: u8,
+    b_sq: u8,
+    w_hidden: u8,
+    b_hidden: u8,
+) -> usize {
+    let payload = read_io_str(payload_len);
+    let mut lines = payload.lines();
+    let cur_fen = lines.next().unwrap_or("");
+    let mut board = Board::from_fen(cur_fen, VARIANT_SECRET_QUEEN);
+    if w_sq < 64 {
+        board.set_secret_queen(WHITE, w_sq, false);
+    }
+    if b_sq < 64 {
+        board.set_secret_queen(BLACK, b_sq, false);
+    }
+
+    let mut prior_hashes: Vec<u64> = Vec::new();
+    for hist_fen in lines {
+        let trimmed = hist_fen.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut hb = Board::from_fen(trimmed, VARIANT_SECRET_QUEEN);
+        if w_sq < 64 {
+            hb.set_secret_queen(WHITE, w_sq, false);
+        }
+        if b_sq < 64 {
+            hb.set_secret_queen(BLACK, b_sq, false);
+        }
+        prior_hashes.push(hb.hash);
+    }
+    if !prior_hashes.is_empty() {
+        prior_hashes.push(board.hash);
+        board.history_hashes = prior_hashes;
+    }
+
+    unsafe {
+        let ptr = addr_of_mut!(SEARCHER);
+        if (*ptr).is_none() {
+            let _ = attacks::tables();
+            *ptr = Some(Searcher::new(32, host_now_ms));
+        }
+        let searcher = (*ptr).as_mut().unwrap();
+        let res = searcher.search_secret_belief(
+            &board,
+            max_depth,
+            time_ms,
+            multi_pv,
+            w_hidden != 0,
+            b_hidden != 0,
+        );
+        let nps = ((res.nodes as f64) / (res.elapsed_ms / 1000.0)) as u64;
+        let pv_str: Vec<String> = res.pv.iter().map(|m| m.to_uci()).collect();
+        let mut cands_json = String::from("[");
+        for (idx, c) in res.candidates.iter().enumerate() {
+            if idx > 0 {
+                cands_json.push(',');
+            }
+            cands_json.push_str(&format!(
+                "{{\"uci\":\"{}\",\"score\":{}}}",
+                c.mv.to_uci(),
+                c.score
+            ));
+        }
+        cands_json.push(']');
+
+        let json = format!(
+            "{{\"best\":\"{}\",\"eval\":{},\"depth\":{},\"seldepth\":{},\"nodes\":{},\"nps\":{},\"ms\":{:.1},\"pv\":\"{}\",\"cands\":{}}}",
+            res.best_move.to_uci(),
+            res.eval_cp,
+            res.depth,
+            res.seldepth,
+            res.nodes,
+            nps,
+            res.elapsed_ms,
+            pv_str.join(" "),
+            cands_json
+        );
+        write_io_str(&json)
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn static_eval_fen(variant: u8, fen_len: usize) -> i32 {
     let fen = read_io_str(fen_len);
     let board = Board::from_fen(&fen, variant);

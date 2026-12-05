@@ -185,6 +185,19 @@ impl Board {
         b
     }
 
+    #[inline(always)]
+    pub fn eff_piece_at(&self, sq: usize) -> usize {
+        let pt = (self.mailbox[sq] as usize).min(NUM_PIECES);
+        if pt == PAWN && self.variant == VARIANT_SECRET_QUEEN {
+            if (!self.secret_rev[WHITE] && self.secret_sq[WHITE] == sq as u8)
+                || (!self.secret_rev[BLACK] && self.secret_sq[BLACK] == sq as u8)
+            {
+                return QUEEN;
+            }
+        }
+        pt
+    }
+
     pub fn set_secret_queen(&mut self, color: usize, sq: u8, revealed: bool) {
         self.secret_sq[color] = sq;
         self.secret_rev[color] = revealed;
@@ -815,6 +828,22 @@ impl Board {
             self.resolve_schrodinger_side(BLACK, &mut undo);
             self.hash ^= hash_schrodinger_side(WHITE, &self.sch[WHITE]);
             self.hash ^= hash_schrodinger_side(BLACK, &self.sch[BLACK]);
+        } else if self.variant == VARIANT_SECRET_QUEEN
+            && !self.secret_rev[us]
+            && self.secret_sq[us] < 64
+        {
+            // Moving any piece that uncovers a clear Queen line of sight from our unrevealed
+            // Secret Queen to the enemy King automatically reveals our Secret Queen!
+            let sq = self.secret_sq[us] as usize;
+            let ek_bb = self.pieces[them][KING];
+            if ek_bb != 0 && (queen_attacks(sq, self.all_occ) & ek_bb) != 0 {
+                self.hash ^= ZOBRIST.secret_sq[us][sq];
+                self.remove_piece(us, PAWN, sq);
+                self.put_piece(us, QUEEN, sq);
+                self.secret_rev[us] = true;
+                undo.collapsed[0] = (us as u8, sq as u8, PAWN as u8, QUEEN as u8);
+                undo.collapsed_len = 1;
+            }
         }
 
         // Set en passant square on double push (only when moving own piece)
@@ -955,7 +984,7 @@ impl Board {
             | (rook_attacks(sq, occ) & rooks_queens)
     }
 
-    // Bitboard X-ray Static Exchange Evaluation (accurate for both enemy & Cannibal self-captures!)
+    // Bitboard X-ray Static Exchange Evaluation (accurate for enemy, Cannibal & Secret Queen!)
     #[inline]
     pub fn see_ge(&self, mv: Move, threshold: i32) -> bool {
         let from = mv.from();
@@ -965,13 +994,14 @@ impl Board {
         let next_victim = if mv.is_promo() {
             if self.variant == VARIANT_SCHRODINGER { QM } else { mv.promo_piece() }
         } else {
-            (self.mailbox[from] as usize).min(NUM_PIECES)
+            self.eff_piece_at(from)
         };
 
         let mut balance = if flag == FLAG_EN_PASSANT {
-            SEE_VALUE[PAWN]
+            let ep_cap_sq = if self.side == WHITE { to - 8 } else { to + 8 };
+            SEE_VALUE[self.eff_piece_at(ep_cap_sq)]
         } else if mv.is_capture() {
-            let cap = self.mailbox[to] as usize;
+            let cap = self.eff_piece_at(to);
             if cap >= NUM_PIECES {
                 0
             } else if self.color_at(to) == self.side {
@@ -1006,14 +1036,28 @@ impl Board {
         let mut attackers = self.attackers_to(to, occ) & occ;
         let mut stm = self.side ^ 1;
 
+        let mut sq_bits = [0u64; 2];
+        if self.variant == VARIANT_SECRET_QUEEN {
+            if !self.secret_rev[WHITE] && self.secret_sq[WHITE] < 64 {
+                sq_bits[WHITE] = 1u64 << (self.secret_sq[WHITE] as usize);
+            }
+            if !self.secret_rev[BLACK] && self.secret_sq[BLACK] < 64 {
+                sq_bits[BLACK] = 1u64 << (self.secret_sq[BLACK] as usize);
+            }
+        }
+
         let diag = self.pieces[WHITE][BISHOP]
             | self.pieces[BLACK][BISHOP]
             | self.pieces[WHITE][QUEEN]
-            | self.pieces[BLACK][QUEEN];
+            | self.pieces[BLACK][QUEEN]
+            | sq_bits[WHITE]
+            | sq_bits[BLACK];
         let orth = self.pieces[WHITE][ROOK]
             | self.pieces[BLACK][ROOK]
             | self.pieces[WHITE][QUEEN]
-            | self.pieces[BLACK][QUEEN];
+            | self.pieces[BLACK][QUEEN]
+            | sq_bits[WHITE]
+            | sq_bits[BLACK];
 
         loop {
             let my_attackers = attackers & self.occ[stm];
@@ -1021,11 +1065,16 @@ impl Board {
                 break;
             }
 
-            // Pick least valuable attacker
+            // Pick least valuable attacker (treating unrevealed Secret Queen as QUEEN, not PAWN!)
             let mut lva_pt = KING;
             let mut lva_sq = 0usize;
             for pt in 0..6 {
-                let bb = my_attackers & self.pieces[stm][pt];
+                let mut bb = my_attackers & self.pieces[stm][pt];
+                if pt == PAWN {
+                    bb &= !sq_bits[stm];
+                } else if pt == QUEEN {
+                    bb |= my_attackers & sq_bits[stm];
+                }
                 if bb != 0 {
                     lva_pt = pt;
                     lva_sq = bb.trailing_zeros() as usize;

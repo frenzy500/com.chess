@@ -189,15 +189,26 @@ impl Searcher {
     }
 
     #[inline(always)]
+    fn corr_index(board: &Board) -> usize {
+        let mut h = board.pawn_hash as usize;
+        if board.variant == VARIANT_SECRET_QUEEN {
+            let s0 = if board.secret_rev[WHITE] { 64 } else { board.secret_sq[WHITE] as usize };
+            let s1 = if board.secret_rev[BLACK] { 64 } else { board.secret_sq[BLACK] as usize };
+            h ^= s0.wrapping_mul(1009) ^ s1.wrapping_mul(65537);
+        }
+        board.side * CORR_SIZE + (h & CORR_MASK)
+    }
+
+    #[inline(always)]
     fn correct_eval(&self, board: &Board, raw_eval: i32) -> i32 {
-        let idx = board.side * CORR_SIZE + ((board.pawn_hash as usize) & CORR_MASK);
+        let idx = Self::corr_index(board);
         let corr = unsafe { *self.corr_hist.get_unchecked(idx) as i32 };
         (raw_eval + corr / CORR_GRAIN).clamp(-MATE_THRESHOLD + 1, MATE_THRESHOLD - 1)
     }
 
     #[inline(always)]
     fn update_corr_hist(&mut self, board: &Board, diff: i32, depth: i32) {
-        let idx = board.side * CORR_SIZE + ((board.pawn_hash as usize) & CORR_MASK);
+        let idx = Self::corr_index(board);
         let weight = (depth + 1).min(16);
         let scaled_diff = diff * CORR_GRAIN;
         let slot = unsafe { self.corr_hist.get_unchecked_mut(idx) };
@@ -284,14 +295,15 @@ impl Searcher {
 
             let from = mv.from();
             let to = mv.to();
-            let raw_att = (board.mailbox[from] as usize).min(NUM_PIECES);
+            let raw_att = board.eff_piece_at(from);
             let att_pc = piece_to_hist_idx(raw_att);
 
             if mv.is_capture() {
                 let raw_cap = if mv.flag() == FLAG_EN_PASSANT {
-                    PAWN
+                    let ep_cap_sq = if us == WHITE { to - 8 } else { to + 8 };
+                    board.eff_piece_at(ep_cap_sq)
                 } else {
-                    (board.mailbox[to] as usize).min(NUM_PIECES)
+                    board.eff_piece_at(to)
                 };
                 if raw_cap == KING {
                     scores[i] = 1_950_000;
@@ -436,12 +448,13 @@ impl Searcher {
                 scores[i] = 2_000_000;
                 continue;
             }
-            let att_pc = piece_to_hist_idx(board.mailbox[mv.from()] as usize);
+            let att_pc = piece_to_hist_idx(board.eff_piece_at(mv.from()));
             if mv.is_capture() {
                 let raw_cap = if mv.flag() == FLAG_EN_PASSANT {
-                    PAWN
+                    let ep_cap_sq = if us == WHITE { mv.to() - 8 } else { mv.to() + 8 };
+                    board.eff_piece_at(ep_cap_sq)
                 } else {
-                    (board.mailbox[mv.to()] as usize).min(NUM_PIECES)
+                    board.eff_piece_at(mv.to())
                 };
                 if raw_cap == KING {
                     scores[i] = 1_950_000;
@@ -473,14 +486,15 @@ impl Searcher {
                 } else {
                     if !mv.is_promo() {
                         let raw_cap = if mv.flag() == FLAG_EN_PASSANT {
-                            PAWN
+                            let ep_cap_sq = if us == WHITE { mv.to() - 8 } else { mv.to() + 8 };
+                            board.eff_piece_at(ep_cap_sq)
                         } else {
-                            (board.mailbox[mv.to()] as usize).min(NUM_PIECES)
+                            board.eff_piece_at(mv.to())
                         };
                         if raw_cap != KING && stand_pat + SEE_VALUE[raw_cap] + 200 < alpha {
                             continue;
                         }
-                        let raw_att = (board.mailbox[mv.from()] as usize).min(NUM_PIECES);
+                        let raw_att = board.eff_piece_at(mv.from());
                         if SEE_VALUE[raw_cap] < SEE_VALUE[raw_att] && !board.see_ge(mv, 0) {
                             continue;
                         }
@@ -1160,17 +1174,20 @@ impl Searcher {
         }
         if root_legal.len == 1 {
             let only = root_legal.moves[0];
+            let undo = board.make_move(only);
+            let sc = -self.negamax::<false>(board, 4.min(max_depth as i32), -INF_SCORE, INF_SCORE, 1, true, false);
+            board.unmake_move(only, &undo);
             return SearchResult {
                 best_move: only,
-                eval_cp: 0,
-                depth: 1,
-                seldepth: 1,
-                nodes: 1,
-                elapsed_ms: (self.now_fn)() - self.start_ms,
+                eval_cp: sc,
+                depth: 4.min(max_depth),
+                seldepth: self.seldepth.max(1),
+                nodes: self.nodes.max(1),
+                elapsed_ms: ((self.now_fn)() - self.start_ms).max(0.1),
                 pv: vec![only],
                 candidates: vec![CandidateMove {
                     mv: only,
-                    score: 0,
+                    score: sc,
                     pv: vec![only],
                 }],
             };
@@ -1283,6 +1300,485 @@ impl Searcher {
             nodes: self.nodes,
             elapsed_ms: ((self.now_fn)() - self.start_ms).max(0.1),
             pv: best_pv,
+            candidates: final_cands,
+        }
+    }
+
+    #[inline]
+    fn cp_to_win_prob(cp: i32) -> f64 {
+        let c = (cp.clamp(-4000, 4000) as f64) / 320.0;
+        1.0 / (1.0 + (-c).exp())
+    }
+
+    #[inline]
+    fn win_prob_to_cp(p: f64) -> i32 {
+        let q = p.clamp(0.0005, 0.9995);
+        (320.0 * (q / (1.0 - q)).ln()).round() as i32
+    }
+
+    fn secret_pawn_prior(sq: usize) -> f64 {
+        match sq & 7 {
+            3 | 4 => 1.30, // d, e central files
+            2 | 5 => 1.15, // c, f semi-central files
+            1 | 6 => 0.90, // b, g knight files
+            _ => 0.65,     // a, h rim files
+        }
+    }
+
+    fn secret_pawn_danger(board: &Board, pawn_color: usize, sq: usize) -> i32 {
+        let victim_color = pawn_color ^ 1;
+        let att = queen_attacks(sq, board.all_occ);
+        let mut danger = (att.count_ones() as i32) * 5;
+        let hits = att & board.occ[victim_color];
+        let mut bb = hits;
+        while bb != 0 {
+            let tsq = bb.trailing_zeros() as usize;
+            bb &= bb - 1;
+            let pt = board.eff_piece_at(tsq);
+            danger += match pt {
+                KING => 2400,
+                QUEEN => 1100,
+                ROOK => 550,
+                BISHOP | KNIGHT => 260,
+                PAWN => 40,
+                _ => 0,
+            };
+        }
+        danger
+    }
+
+    // Deterministic Multi-World Bayesian Belief Search for Secret Queen Chess when
+    // one (or both) sides have an unrevealed hidden Secret Queen!
+    // Zero cheating: evaluates strictly over remaining enemy pawns with risk-aware CVaR
+    // safety and unbiased expected evaluation so the Eval Bar stays rock-solid!
+    pub fn search_secret_belief(
+        &mut self,
+        base_board: &Board,
+        max_depth: u32,
+        time_ms: u32,
+        multi_pv: u32,
+        w_hidden: bool,
+        b_hidden: bool,
+    ) -> SearchResult {
+        let t0 = (self.now_fn)();
+        let total_budget = (time_ms.max(40)) as f64;
+        let overall_deadline = t0 + total_budget;
+
+        let mut work_base = base_board.clone();
+        let us = work_base.side;
+        let them = us ^ 1;
+
+        let mut hidden_us = if us == WHITE { w_hidden } else { b_hidden };
+        let mut hidden_them = if them == WHITE { w_hidden } else { b_hidden };
+
+        // Helper to gather remaining pawns for a side
+        let collect_pawns = |b: &Board, col: usize| -> Vec<usize> {
+            let mut v = Vec::with_capacity(8);
+            let mut bb = b.pieces[col][PAWN];
+            while bb != 0 {
+                let sq = bb.trailing_zeros() as usize;
+                bb &= bb - 1;
+                v.push(sq);
+            }
+            v
+        };
+
+        // If a hidden side has 0 pawns, their Secret Queen is already captured; if 1 pawn, it's 100% deduced!
+        if hidden_us {
+            let up = collect_pawns(&work_base, us);
+            if up.is_empty() {
+                hidden_us = false;
+            } else if up.len() == 1 {
+                work_base.set_secret_queen(us, up[0] as u8, false);
+                hidden_us = false;
+            }
+        }
+        if hidden_them {
+            let tp = collect_pawns(&work_base, them);
+            if tp.is_empty() {
+                hidden_them = false;
+            } else if tp.len() == 1 {
+                work_base.set_secret_queen(them, tp[0] as u8, false);
+                hidden_them = false;
+            }
+        }
+
+        // Neither side hidden -> standard full-depth exact Secret Queen search!
+        if !hidden_us && !hidden_them {
+            return self.search(&mut work_base, max_depth, time_ms, multi_pv, 0x3F, true);
+        }
+
+        // Both sides hidden (e.g., unpicked custom FEN): anchor side-to-move's SQ to its highest-prior pawn
+        // so both sides have symmetric Queen strength while averaging across all opponent pawn worlds!
+        if hidden_us && hidden_them {
+            let mut up = collect_pawns(&work_base, us);
+            up.sort_by(|&a, &b| {
+                Self::secret_pawn_prior(b)
+                    .partial_cmp(&Self::secret_pawn_prior(a))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            if let Some(&sq) = up.first() {
+                work_base.set_secret_queen(us, sq as u8, false);
+            }
+            hidden_us = false;
+        }
+
+        // Subcase A: Side-to-move's Secret Queen is hidden (e.g., live Eval Bar on opponent's turn!)
+        if hidden_us {
+            let pawns = collect_pawns(&work_base, us);
+            let k = pawns.len();
+            let raw_w: Vec<f64> = pawns.iter().map(|&sq| Self::secret_pawn_prior(sq)).collect();
+            let sum_w: f64 = raw_w.iter().sum::<f64>().max(1e-6);
+            let weights: Vec<f64> = raw_w.iter().map(|&w| w / sum_w).collect();
+
+            let per_ms = ((total_budget * 0.92) / (k as f64)).max(25.0) as u32;
+            let mut acc_win = 0.0f64;
+            let mut used_w = 0.0f64;
+            let mut all_mate_for = true;
+            let mut all_mate_against = true;
+            let mut sum_raw = 0.0f64;
+            let mut total_nodes = 0u64;
+            let mut min_depth = 64u32;
+            let mut max_seldepth = 0u32;
+            let mut best_mv = Move::NONE;
+            let mut best_pv = Vec::new();
+            let mut best_w = -1.0f64;
+
+            for (i, &sq) in pawns.iter().enumerate() {
+                let mut wb = work_base.clone();
+                wb.set_secret_queen(us, sq as u8, false);
+                let r = self.search(&mut wb, max_depth.min(9), per_ms, 1, 0x3F, true);
+                total_nodes += r.nodes;
+                if r.depth > 0 && r.depth < min_depth {
+                    min_depth = r.depth;
+                }
+                if r.seldepth > max_seldepth {
+                    max_seldepth = r.seldepth;
+                }
+                if r.eval_cp < MATE_THRESHOLD {
+                    all_mate_for = false;
+                }
+                if r.eval_cp > -MATE_THRESHOLD {
+                    all_mate_against = false;
+                }
+                sum_raw += weights[i] * (r.eval_cp.clamp(-25_000, 25_000) as f64);
+                acc_win += weights[i] * Self::cp_to_win_prob(r.eval_cp);
+                used_w += weights[i];
+                if weights[i] > best_w && !r.best_move.is_none() {
+                    best_w = weights[i];
+                    best_mv = r.best_move;
+                    best_pv = r.pv;
+                }
+            }
+            let avg_eval = if all_mate_for || all_mate_against {
+                sum_raw.round() as i32
+            } else if used_w > 0.0 {
+                Self::win_prob_to_cp(acc_win / used_w)
+            } else {
+                0
+            };
+            return SearchResult {
+                best_move: best_mv,
+                eval_cp: avg_eval,
+                depth: if min_depth == 64 { 1 } else { min_depth },
+                seldepth: max_seldepth,
+                nodes: total_nodes,
+                elapsed_ms: ((self.now_fn)() - t0).max(0.1),
+                pv: best_pv.clone(),
+                candidates: if !best_mv.is_none() {
+                    vec![CandidateMove {
+                        mv: best_mv,
+                        score: avg_eval,
+                        pv: best_pv,
+                    }]
+                } else {
+                    Vec::new()
+                },
+            };
+        }
+
+        // Subcase B: Opponent's Secret Queen is hidden among opponent's K pawns (2 <= K <= 8)!
+        let opp_pawns = collect_pawns(&work_base, them);
+        let k = opp_pawns.len();
+        let raw_w: Vec<f64> = opp_pawns.iter().map(|&sq| Self::secret_pawn_prior(sq)).collect();
+        let sum_w: f64 = raw_w.iter().sum::<f64>().max(1e-6);
+        let weights: Vec<f64> = raw_w.iter().map(|&w| w / sum_w).collect();
+
+        // All legal moves visible to side-to-move (without peeking at opponent's hidden Secret Queen)
+        let mut root_legal = MoveList::new();
+        generate_legal_moves(&mut work_base, &mut root_legal, 0x3F, true);
+        if root_legal.len == 0 {
+            let terminal = if work_base.in_check(us) { -MATE_SCORE } else { 0 };
+            return SearchResult {
+                best_move: Move::NONE,
+                eval_cp: terminal,
+                depth: 0,
+                seldepth: 0,
+                nodes: 1,
+                elapsed_ms: ((self.now_fn)() - t0).max(0.1),
+                pv: Vec::new(),
+                candidates: Vec::new(),
+            };
+        }
+
+        let mut total_nodes = 0u64;
+        let mut max_seldepth = 0u32;
+
+        // Stage 1: Build high-quality candidate move pool across the most tactically dangerous + central worlds (~28% budget)
+        let mut cands: Vec<Move> = Vec::with_capacity(12);
+        let mut world_order: Vec<usize> = (0..k).collect();
+        world_order.sort_by(|&a, &b| {
+            let da = Self::secret_pawn_danger(&work_base, them, opp_pawns[a]) * 100
+                + (raw_w[a] * 100.0) as i32;
+            let db = Self::secret_pawn_danger(&work_base, them, opp_pawns[b]) * 100
+                + (raw_w[b] * 100.0) as i32;
+            db.cmp(&da)
+        });
+
+        if root_legal.len <= 10 {
+            for i in 0..root_legal.len {
+                cands.push(root_legal.moves[i]);
+            }
+        } else {
+            let num_rep = k.min(4);
+            let stage1_ms = (total_budget * 0.28).max(40.0);
+            let per_rep_ms = (stage1_ms / (num_rep as f64)).max(20.0) as u32;
+            for &wi in world_order.iter().take(num_rep) {
+                let mut wb = work_base.clone();
+                wb.set_secret_queen(them, opp_pawns[wi] as u8, false);
+                let r = self.search(&mut wb, max_depth.min(8), per_rep_ms, 6, 0x3F, true);
+                total_nodes += r.nodes;
+                if r.seldepth > max_seldepth {
+                    max_seldepth = r.seldepth;
+                }
+                for cm in r.candidates.iter() {
+                    if root_legal.as_slice().contains(&cm.mv) && !cands.contains(&cm.mv) {
+                        cands.push(cm.mv);
+                        if cands.len() >= 9 {
+                            break;
+                        }
+                    }
+                }
+                if cands.len() >= 9 {
+                    break;
+                }
+            }
+
+            // Always include up to 2 direct captures of opponent pawns (since capturing a hidden SQ wins +9.0!)
+            let mut pawn_caps: Vec<(i32, Move)> = Vec::new();
+            for &mv in root_legal.as_slice() {
+                if mv.is_capture() && !cands.contains(&mv) {
+                    let cap_sq = if mv.flag() == FLAG_EN_PASSANT {
+                        if us == WHITE { mv.to() - 8 } else { mv.to() + 8 }
+                    } else {
+                        mv.to()
+                    };
+                    if (work_base.pieces[them][PAWN] & (1u64 << cap_sq)) != 0 {
+                        let prio = Self::secret_pawn_danger(&work_base, them, cap_sq)
+                            + (Self::secret_pawn_prior(cap_sq) * 100.0) as i32;
+                        pawn_caps.push((prio, mv));
+                    }
+                }
+            }
+            pawn_caps.sort_by(|a, b| b.0.cmp(&a.0));
+            for (_, mv) in pawn_caps.into_iter().take(2) {
+                if cands.len() < 11 && !cands.contains(&mv) {
+                    cands.push(mv);
+                }
+            }
+
+            if cands.is_empty() {
+                cands.push(root_legal.moves[0]);
+            }
+        }
+
+        let nc = cands.len();
+
+        // Stage 2: Synchronized Multi-World Iterative Deepening across ALL K enemy pawn worlds!
+        // Outer loop = world (keeps 32MB TT blazing hot for each distinct secret_sq Zobrist key!).
+        // Only commit a depth iteration `d` when ALL K x C scores complete -> ZERO depth-skew eval jumps!
+        self.tt.next_gen();
+        self.age_heuristics(false);
+        self.multi_pv_exclude.clear();
+        self.root_dice_mask = 0x3F;
+        self.root_dice_castle = true;
+        self.hard_deadline = overall_deadline;
+        self.soft_deadline = t0 + total_budget * 0.85;
+
+        let mut committed_scores: Vec<Vec<i32>> = vec![vec![0; k]; nc];
+        let mut committed_expected: Vec<i32> = vec![0; nc];
+        let mut committed_rank: Vec<i32> = vec![0; nc];
+        let mut committed_depth = 0u32;
+        let depth_cap = max_depth.clamp(2, 14);
+
+        // Pre-clone world boards once
+        let mut world_boards: Vec<Board> = Vec::with_capacity(k);
+        for &sq in &opp_pawns {
+            let mut wb = work_base.clone();
+            wb.set_secret_queen(them, sq as u8, false);
+            world_boards.push(wb);
+        }
+
+        for d in 2..=depth_cap {
+            if d > 2 && (self.now_fn)() >= self.soft_deadline {
+                break;
+            }
+            self.stopped = false;
+            let mut iter_scores: Vec<Vec<i32>> = vec![vec![0; k]; nc];
+            let mut aborted = false;
+
+            for wi in 0..k {
+                let wb = &mut world_boards[wi];
+                for ci in 0..nc {
+                    if d > 2 && (self.now_fn)() >= overall_deadline {
+                        aborted = true;
+                        break;
+                    }
+                    self.nodes = 0;
+                    self.stopped = false;
+                    for s in self.stack.iter_mut() {
+                        *s = StackEntry::default();
+                    }
+
+                    let mv = cands[ci];
+                    let undo = wb.make_move(mv);
+                    let raw_sc = if wb.in_check(us) {
+                        // Moving triggered hidden pin-reveal: opponent's Secret Queen reveals, our turn continues!
+                        wb.unmake_move(mv, &undo);
+                        let mut rev_b = wb.clone();
+                        let sq = opp_pawns[wi];
+                        rev_b.remove_piece(them, PAWN, sq);
+                        rev_b.put_piece(them, QUEEN, sq);
+                        rev_b.secret_rev[them] = true;
+                        rev_b.recompute_hashes();
+                        let s = self.negamax::<false>(
+                            &mut rev_b,
+                            (d as i32 - 1).max(1),
+                            -INF_SCORE,
+                            INF_SCORE,
+                            1,
+                            true,
+                            false,
+                        );
+                        s - 25
+                    } else {
+                        let s = -self.negamax::<false>(
+                            wb,
+                            (d as i32 - 1).max(1),
+                            -INF_SCORE,
+                            INF_SCORE,
+                            1,
+                            true,
+                            false,
+                        );
+                        wb.unmake_move(mv, &undo);
+                        s
+                    };
+
+                    total_nodes += self.nodes;
+                    if self.seldepth > max_seldepth {
+                        max_seldepth = self.seldepth;
+                    }
+                    if self.stopped && d > 2 {
+                        aborted = true;
+                        break;
+                    }
+                    iter_scores[ci][wi] = raw_sc.clamp(-25_000, 25_000);
+                }
+                if aborted {
+                    break;
+                }
+            }
+
+            if !aborted {
+                for ci in 0..nc {
+                    let mut exp_win = 0.0f64;
+                    let mut sum_raw = 0.0f64;
+                    let mut all_mate_for = true;
+                    let mut all_mate_against = true;
+                    let mut worst1 = i32::MAX;
+                    let mut worst2 = i32::MAX;
+                    for wi in 0..k {
+                        let sc = iter_scores[ci][wi];
+                        if sc < MATE_THRESHOLD {
+                            all_mate_for = false;
+                        }
+                        if sc > -MATE_THRESHOLD {
+                            all_mate_against = false;
+                        }
+                        sum_raw += weights[wi] * (sc as f64);
+                        exp_win += weights[wi] * Self::cp_to_win_prob(sc);
+                        if sc < worst1 {
+                            worst2 = worst1;
+                            worst1 = sc;
+                        } else if sc < worst2 {
+                            worst2 = sc;
+                        }
+                    }
+                    if worst2 == i32::MAX {
+                        worst2 = worst1;
+                    }
+                    // Logistic win-probability expectation: smooth eval, zero 1-in-8 lottery-ticket inflation!
+                    let exp_i = if all_mate_for || all_mate_against {
+                        sum_raw.round() as i32
+                    } else {
+                        Self::win_prob_to_cp(exp_win)
+                    };
+                    let tail_win = if k <= 2 {
+                        Self::cp_to_win_prob(worst1)
+                    } else {
+                        0.65 * Self::cp_to_win_prob(worst1) + 0.35 * Self::cp_to_win_prob(worst2)
+                    };
+                    let risk_win = (exp_win + 0.35 * (tail_win - exp_win).min(0.0)).clamp(0.0005, 0.9995);
+                    let mate_veto = if worst1 <= -20_000 && !all_mate_against { -4_000 } else { 0 };
+                    let rank = if all_mate_for || all_mate_against {
+                        sum_raw.round() as i32
+                    } else {
+                        Self::win_prob_to_cp(risk_win) + mate_veto
+                    };
+
+                    committed_scores[ci] = iter_scores[ci].clone();
+                    committed_expected[ci] = exp_i;
+                    committed_rank[ci] = rank;
+                }
+                committed_depth = d;
+            } else {
+                break;
+            }
+        }
+
+        // Order candidates by risk-adjusted belief rank score!
+        let mut order: Vec<usize> = (0..nc).collect();
+        order.sort_by(|&a, &b| {
+            committed_rank[b]
+                .cmp(&committed_rank[a])
+                .then_with(|| committed_expected[b].cmp(&committed_expected[a]))
+        });
+
+        let best_idx = order[0];
+        let best_move = cands[best_idx];
+        // Unbiased Bayesian expected eval for the chosen move -> smooth, continuous, zero jumps!
+        let reported_eval = committed_expected[best_idx];
+
+        let num_pv = (multi_pv.max(1) as usize).min(nc).min(8);
+        let mut final_cands: Vec<CandidateMove> = Vec::with_capacity(num_pv);
+        for &idx in order.iter().take(num_pv) {
+            final_cands.push(CandidateMove {
+                mv: cands[idx],
+                score: committed_expected[idx],
+                pv: vec![cands[idx]],
+            });
+        }
+
+        let _ = committed_scores;
+        SearchResult {
+            best_move,
+            eval_cp: reported_eval,
+            depth: committed_depth.max(1),
+            seldepth: max_seldepth,
+            nodes: total_nodes,
+            elapsed_ms: ((self.now_fn)() - t0).max(0.1),
+            pv: vec![best_move],
             candidates: final_cands,
         }
     }

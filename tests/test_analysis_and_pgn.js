@@ -127,7 +127,17 @@ console.log('=== Testing Multi-Variant Analysis Engine, PGN/FEN Import, Schrödi
   assert(schRes.best && schRes.best.length >= 4 && schRes.depth >= 5, `Schrödinger WASM searches deeply (d${schRes.depth})`);
   assert(Array.isArray(schRes.cands) && schRes.cands.length >= 2, 'Schrödinger WASM returns MultiPV analysis lines');
 
-  console.log(`3. PASS: Schrödinger compiled WASM verified (startpos parity 100%, MultiPV search d${schRes.depth})!`);
+  // Secret Queen Multi-World Belief Search: smooth non-jumping eval when opponent Secret Queen is hidden!
+  const sqStart = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  const sqAfterNf3 = 'rnbqkbnr/pppppppp/8/8/8/5N2/PPPPPPPP/RNBQKB1R b KQkq - 1 1';
+  const sqW = JSON.parse(readStr(ex.search_secret_belief(writeStr(sqStart), 12, 350, 3, 12, 64, 0, 1)));
+  const sqB = JSON.parse(readStr(ex.search_secret_belief(writeStr(sqAfterNf3), 12, 350, 1, 12, 64, 0, 1)));
+  assert(sqW.best && sqW.depth >= 5, `Secret Queen belief search runs deeply (d${sqW.depth})`);
+  assert(Math.abs(sqW.eval) < 180, `Secret Queen startpos hidden-opponent eval must be balanced, got ${sqW.eval}cp`);
+  const sqBWhitePov = -sqB.eval;
+  assert(Math.abs(sqBWhitePov - sqW.eval) < 150, `Secret Queen eval stays smooth across turns (${sqW.eval}cp -> ${sqBWhitePov}cp)`);
+
+  console.log(`3. PASS: Schrödinger (d${schRes.depth}) & Secret Queen Belief (d${sqW.depth}, eval ${sqW.eval}cp -> ${sqBWhitePov}cp) WASM verified!`);
 }
 
 // ---------------------------------------------------------------------------

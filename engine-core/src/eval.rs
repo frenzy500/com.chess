@@ -198,7 +198,16 @@ pub fn evaluate_lazy(board: &Board, pawn_tt: &mut PawnTable, alpha: i32, beta: i
 
     let t = tables();
     let cannibal = is_self_capture_variant(board.variant);
-    let phase = board.phase.clamp(0, MAX_PHASE);
+    let mut raw_phase = board.phase;
+    if board.variant == VARIANT_SECRET_QUEEN {
+        if !board.secret_rev[WHITE] && board.secret_sq[WHITE] < 64 {
+            raw_phase += 4;
+        }
+        if !board.secret_rev[BLACK] && board.secret_sq[BLACK] < 64 {
+            raw_phase += 4;
+        }
+    }
+    let phase = raw_phase.clamp(0, MAX_PHASE);
     let compute_king_safety = phase >= 5;
 
     // 1. Incremental PeSTO Material + PST baseline
@@ -212,17 +221,17 @@ pub fn evaluate_lazy(board: &Board, pawn_tt: &mut PawnTable, alpha: i32, beta: i
         eg += pawn_diff * 10;
     }
 
-    // Secret Queen: value unrevealed Secret Queen at full Queen strength (+ stealth bonus)
+    // Secret Queen: value unrevealed Secret Queen at full Queen strength (+ subtle stealth bonus)
     if board.variant == VARIANT_SECRET_QUEEN {
         if !board.secret_rev[WHITE] && board.secret_sq[WHITE] < 64 {
             let sq = board.secret_sq[WHITE] as usize;
-            mg += (PSQT_MG[WHITE][QUEEN][sq] - PSQT_MG[WHITE][PAWN][sq]) + 24;
-            eg += (PSQT_EG[WHITE][QUEEN][sq] - PSQT_EG[WHITE][PAWN][sq]) + 14;
+            mg += (PSQT_MG[WHITE][QUEEN][sq] - PSQT_MG[WHITE][PAWN][sq]) + 18;
+            eg += (PSQT_EG[WHITE][QUEEN][sq] - PSQT_EG[WHITE][PAWN][sq]) + 10;
         }
         if !board.secret_rev[BLACK] && board.secret_sq[BLACK] < 64 {
             let sq = board.secret_sq[BLACK] as usize;
-            mg -= (PSQT_MG[BLACK][QUEEN][sq] - PSQT_MG[BLACK][PAWN][sq]) + 24;
-            eg -= (PSQT_EG[BLACK][QUEEN][sq] - PSQT_EG[BLACK][PAWN][sq]) + 14;
+            mg -= (PSQT_MG[BLACK][QUEEN][sq] - PSQT_MG[BLACK][PAWN][sq]) + 18;
+            eg -= (PSQT_EG[BLACK][QUEEN][sq] - PSQT_EG[BLACK][PAWN][sq]) + 10;
         }
     }
 

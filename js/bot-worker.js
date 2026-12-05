@@ -234,16 +234,45 @@ function runApexRawSearch(instance, variantId, payload, maxDepth, timeMs, multiP
   return JSON.parse(outStr);
 }
 
+function runApexSecretBeliefSearch(instance, payload, maxDepth, timeMs, multiPv, wSq, bSq, wHidden, bHidden) {
+  const ex = instance.exports;
+  const enc = textEncoder.encode(payload);
+  const ptr = ex.get_io_ptr();
+  new Uint8Array(ex.memory.buffer, ptr, enc.length).set(enc);
+  const outLen = ex.search_secret_belief(
+    enc.length,
+    maxDepth,
+    timeMs,
+    multiPv,
+    wSq,
+    bSq,
+    wHidden ? 1 : 0,
+    bHidden ? 1 : 0
+  );
+  const outStr = textDecoder.decode(new Uint8Array(ex.memory.buffer, ptr, outLen));
+  return JSON.parse(outStr);
+}
+
 function extractVariantExtraArgs(state) {
   const variant = state.variant || 'standard';
   let wSq = 64;
   let bSq = 64;
+  let wHidden = false;
+  let bHidden = false;
   if (variant === 'secret' && state.secretQueens) {
-    if (state.secretQueens.w?.sq && !state.secretQueens.w.revealed) {
-      wSq = (7 - state.secretQueens.w.sq.r) * 8 + state.secretQueens.w.sq.c;
+    if (state.secretQueens.w && !state.secretQueens.w.revealed) {
+      if (state.secretQueens.w.sq) {
+        wSq = (7 - state.secretQueens.w.sq.r) * 8 + state.secretQueens.w.sq.c;
+      } else if (state.secretQueens.w.picked) {
+        wHidden = true;
+      }
     }
-    if (state.secretQueens.b?.sq && !state.secretQueens.b.revealed) {
-      bSq = (7 - state.secretQueens.b.sq.r) * 8 + state.secretQueens.b.sq.c;
+    if (state.secretQueens.b && !state.secretQueens.b.revealed) {
+      if (state.secretQueens.b.sq) {
+        bSq = (7 - state.secretQueens.b.sq.r) * 8 + state.secretQueens.b.sq.c;
+      } else if (state.secretQueens.b.picked) {
+        bHidden = true;
+      }
     }
   }
 
@@ -261,7 +290,7 @@ function extractVariantExtraArgs(state) {
       diceCastle = canCastleWithDice(state.dice) ? 1 : 0;
     }
   }
-  return { wSq, bSq, diceMask, diceCastle };
+  return { wSq, bSq, wHidden, bHidden, diceMask, diceCastle };
 }
 
 function searchApexDirectVariant(instance, state, botColor, elo, customBudgetMs, forceMultiPv = 0) {
@@ -272,20 +301,33 @@ function searchApexDirectVariant(instance, state, botColor, elo, customBudgetMs,
   const params = getApexSearchParams(variant, elo, customBudgetMs);
   const multiPv = forceMultiPv > 0 ? forceMultiPv : params.multiPv;
   const payload = buildApexPayload(state);
-  const { wSq, bSq, diceMask, diceCastle } = extractVariantExtraArgs(state);
+  const { wSq, bSq, wHidden, bHidden, diceMask, diceCastle } = extractVariantExtraArgs(state);
 
-  const raw = runApexRawSearch(
-    instance,
-    variantId,
-    payload,
-    params.maxDepth,
-    params.timeMs,
-    multiPv,
-    wSq,
-    bSq,
-    diceMask,
-    diceCastle
-  );
+  const raw =
+    variant === 'secret' && (wHidden || bHidden) && typeof instance.exports.search_secret_belief === 'function'
+      ? runApexSecretBeliefSearch(
+          instance,
+          payload,
+          params.maxDepth,
+          params.timeMs,
+          multiPv,
+          wSq,
+          bSq,
+          wHidden,
+          bHidden
+        )
+      : runApexRawSearch(
+          instance,
+          variantId,
+          payload,
+          params.maxDepth,
+          params.timeMs,
+          multiPv,
+          wSq,
+          bSq,
+          diceMask,
+          diceCastle
+        );
 
   let chosenUci = raw.best;
   let chosenScore = raw.eval || 0;
@@ -301,7 +343,7 @@ function searchApexDirectVariant(instance, state, botColor, elo, customBudgetMs,
   if (!resolved && chosenUci !== raw.best) {
     resolved = parseUciMoveForState(raw.best, state);
   }
-  if (!resolved) return null;
+  if (!resolved && forceMultiPv === 0) return null;
 
   return {
     move: resolved,
@@ -675,6 +717,8 @@ function searchApexFogOfWar(instance, maskedState, botColor, elo, customBudgetMs
   };
 }
 
+let lastApexVariant = null;
+
 self.onmessage = async function (e) {
   const data = e && e.data ? e.data : {};
   if (data.type !== 'search' && data.type !== 'analyze') return;
@@ -699,13 +743,16 @@ self.onmessage = async function (e) {
       } else if (variant === 'premove' && !isAnalyze) {
         result = searchApexPremove(inst, state, botColor, elo, budgetMs);
       } else {
-        // Direct compiled WASM search for Cannibal, Schrödinger, Secret Queen, Dice, Standard, and unmasked Fog/Premove Analysis!
-        if (isAnalyze) inst.exports.clear_hash();
+        // Direct compiled WASM search (and Belief Search for hidden Secret Queen!)
+        if (lastApexVariant !== variant) {
+          inst.exports.clear_hash();
+          lastApexVariant = variant;
+        }
         result = searchApexDirectVariant(inst, state, botColor, elo, budgetMs, multiPv);
       }
     }
 
-    if (!result || !result.move) {
+    if (!result || (!result.move && !isAnalyze)) {
       result = findBestTier2BotMove(state, botColor, {
         elo,
         timeBudgetMs: budgetMs
