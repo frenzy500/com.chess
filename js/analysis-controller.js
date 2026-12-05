@@ -1,7 +1,7 @@
 /* Unified Auto-Variant Game Analysis, Full Game Review & Secret "lol" Live Arrows */
 'use strict';
 
-const ANALYSIS_ASSET_QUERY = '?v=20261205b';
+const ANALYSIS_ASSET_QUERY = '?v=20261205c';
 
 const analysisState = {
   enabled: false,          // Explicit Analysis Mode (Eval Bar + Top 3 Lines + Best Arrows + Game Review)
@@ -44,11 +44,17 @@ function isSecretAssistName(name) {
   return String(name || '').trim().toLowerCase() === 'lol';
 }
 
-function isSecretAssistActive() {
+function isSecretEvalVisible() {
   if (analysisState.enabled) return false;
   if (!isSecretAssistName(net.myName)) return false;
   if (net.mode !== 'online' && net.mode !== 'local') return false;
-  if (!gameState || gameState.status !== 'playing') return false;
+  if (!gameState) return false;
+  return true;
+}
+
+function isSecretAssistActive() {
+  if (!isSecretEvalVisible()) return false;
+  if (gameState.status !== 'playing') return false;
   if (!isViewingLive()) return false;
   if (net.mode === 'online' && gameState.turn !== net.myColor) return false;
   const vDef = getVariantDef(gameState);
@@ -569,20 +575,73 @@ function triggerLiveAnalysisIfNeeded() {
   }, 80);
 }
 
-// Secret "lol" Mode: Silent auto-variant best-move arrows in games against other people!
+function applySecretAssistResult(res, showArrow, turnColor) {
+  if (!res) return;
+  analysisState.evalCp = res.evalCp || 0;
+  analysisState.mateIn = res.mateIn !== undefined ? res.mateIn : null;
+  analysisState.secretArrow =
+    showArrow && res.bestMove ? buildArrowFromResolvedMove(res.bestMove, turnColor) : null;
+  renderEvalBar();
+  if (typeof renderArrowsOverlay === 'function') renderArrowsOverlay();
+}
+
+// Secret "lol" Mode: Live Eval Bar + best-move arrow in games against other people!
 function triggerSecretAssistIfNeeded() {
-  if (!isSecretAssistActive()) {
-    if (analysisState.secretArrow) {
-      analysisState.secretArrow = null;
-      analysisState.secretLastKey = '';
-      if (typeof renderArrowsOverlay === 'function') renderArrowsOverlay();
+  const showEval = isSecretEvalVisible();
+  const showArrow = isSecretAssistActive();
+
+  if (!showEval) {
+    const hadArrow = Boolean(analysisState.secretArrow);
+    analysisState.secretArrow = null;
+    analysisState.secretLastKey = '';
+    if (analysisState.secretTimer) {
+      clearTimeout(analysisState.secretTimer);
+      analysisState.secretTimer = null;
     }
+    analysisState.secretReqId += 1;
+    renderEvalBar();
+    if (hadArrow && typeof renderArrowsOverlay === 'function') renderArrowsOverlay();
+    return;
+  }
+
+  renderEvalBar();
+
+  if (!showArrow && analysisState.secretArrow) {
+    analysisState.secretArrow = null;
+    if (typeof renderArrowsOverlay === 'function') renderArrowsOverlay();
+  }
+
+  if (!isViewingLive()) return;
+
+  if (gameState.status !== 'playing') {
+    analysisState.secretLastKey = `ended|${gameState.moveHistory.length}|${gameState.status}|${gameState.winner || ''}`;
+    if (gameState.winner === 'w') {
+      analysisState.evalCp = 29000;
+      analysisState.mateIn = 0;
+    } else if (gameState.winner === 'b') {
+      analysisState.evalCp = -29000;
+      analysisState.mateIn = 0;
+    } else {
+      analysisState.evalCp = 0;
+      analysisState.mateIn = null;
+    }
+    renderEvalBar();
+    return;
+  }
+
+  const vDef = getVariantDef(gameState);
+  if (vDef.diceChess && (!gameState.dice || gameState.dice.rolled === false || gameState.dice.noLegalMoves)) {
+    return;
+  }
+
+  // On opponent's turn in hidden-board modes (Fog / Premove), keep last known eval without peeking
+  if (!showArrow && (vDef.fogOfWar || vDef.premoveChess)) {
     return;
   }
 
   const viewerColor = net.mode === 'online' ? net.myColor : gameState.turn;
   const masked = serializeStateForPeer(gameState, viewerColor);
-  const key = `${masked.variant}|${gameState.moveHistory.length}|${masked.turn}|${computePositionKey(masked)}|${JSON.stringify(masked.dice?.values || null)}`;
+  const key = `${masked.variant}|${gameState.moveHistory.length}|${masked.turn}|${showArrow ? '1' : '0'}|${computePositionKey(masked)}|${JSON.stringify(masked.dice?.values || null)}`;
   if (key === analysisState.secretLastKey) return;
 
   analysisState.secretLastKey = key;
@@ -594,47 +653,39 @@ function triggerSecretAssistIfNeeded() {
 
   analysisState.secretTimer = setTimeout(async () => {
     analysisState.secretTimer = null;
-    if (!isSecretAssistActive() || sReq !== analysisState.secretReqId) return;
+    if (!isSecretEvalVisible() || sReq !== analysisState.secretReqId) return;
+    const allowArrow = isSecretAssistActive();
 
     const kind = getAnalysisEngineKind(masked.variant);
     if (kind === 'apex') {
       const fast = await runSinglePositionEngineQuery(masked, {
         movetime: 200,
         multiPv: 1,
-        isStale: () => !isSecretAssistActive() || sReq !== analysisState.secretReqId
+        isStale: () => !isSecretEvalVisible() || sReq !== analysisState.secretReqId
       });
-      if (!isSecretAssistActive() || sReq !== analysisState.secretReqId) return;
-      if (fast && fast.bestMove) {
-        analysisState.secretArrow = buildArrowFromResolvedMove(fast.bestMove, masked.turn);
-        if (typeof renderArrowsOverlay === 'function') renderArrowsOverlay();
-      }
+      if (!isSecretEvalVisible() || sReq !== analysisState.secretReqId) return;
+      if (fast) applySecretAssistResult(fast, allowArrow, masked.turn);
+
       const deep = await runSinglePositionEngineQuery(masked, {
-        movetime: 1400,
+        movetime: allowArrow ? 1400 : 650,
         multiPv: 1,
-        isStale: () => !isSecretAssistActive() || sReq !== analysisState.secretReqId
+        isStale: () => !isSecretEvalVisible() || sReq !== analysisState.secretReqId
       });
-      if (!isSecretAssistActive() || sReq !== analysisState.secretReqId) return;
-      if (deep && deep.bestMove) {
-        analysisState.secretArrow = buildArrowFromResolvedMove(deep.bestMove, masked.turn);
-        if (typeof renderArrowsOverlay === 'function') renderArrowsOverlay();
-      }
+      if (!isSecretEvalVisible() || sReq !== analysisState.secretReqId) return;
+      if (deep) applySecretAssistResult(deep, allowArrow, masked.turn);
     } else {
       const res = await runSinglePositionEngineQuery(masked, {
-        movetime: 1200,
+        movetime: allowArrow ? 1200 : 650,
         multiPv: 1,
-        isStale: () => !isSecretAssistActive() || sReq !== analysisState.secretReqId,
+        isStale: () => !isSecretEvalVisible() || sReq !== analysisState.secretReqId,
         onUpdate: (partial) => {
-          if (isSecretAssistActive() && sReq === analysisState.secretReqId && partial?.bestMove) {
-            analysisState.secretArrow = buildArrowFromResolvedMove(partial.bestMove, masked.turn);
-            if (typeof renderArrowsOverlay === 'function') renderArrowsOverlay();
+          if (isSecretEvalVisible() && sReq === analysisState.secretReqId && partial) {
+            applySecretAssistResult(partial, isSecretAssistActive(), masked.turn);
           }
         }
       });
-      if (!isSecretAssistActive() || sReq !== analysisState.secretReqId) return;
-      if (res && res.bestMove) {
-        analysisState.secretArrow = buildArrowFromResolvedMove(res.bestMove, masked.turn);
-        if (typeof renderArrowsOverlay === 'function') renderArrowsOverlay();
-      }
+      if (!isSecretEvalVisible() || sReq !== analysisState.secretReqId) return;
+      if (res) applySecretAssistResult(res, isSecretAssistActive(), masked.turn);
     }
   }, 60);
 }
@@ -841,7 +892,7 @@ function isAnalysisUIVisibleMode() {
 }
 
 function renderEvalBar() {
-  const visible = isAnalysisUIVisibleMode();
+  const visible = isAnalysisUIVisibleMode() || isSecretEvalVisible();
   if (typeof document !== 'undefined' && document.body && document.body.classList) {
     document.body.classList.toggle('eval-bar-active', visible);
   }

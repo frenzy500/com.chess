@@ -12,7 +12,7 @@
 /* Vertical Evaluation Bar docked cleanly to the left of the chessboard on desktop */
 .eval-bar-wrap {
   position: relative;
-  width: 24px;
+  width: 26px;
   height: var(--board-size);
   flex-shrink: 0;
   border-radius: 5px;
@@ -43,8 +43,9 @@
   left: 0;
   right: 0;
   text-align: center;
-  font-size: 9px;
+  font-size: 9.5px;
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
   line-height: 1;
   padding: 5px 1px;
@@ -71,9 +72,13 @@
 
 /* Desktop alignment when Eval Bar is open so player bars stay flush over the 8x8 board */
 @media (min-width: 901px) {
+  body.eval-bar-active {
+    --board-size: min(75vh, calc(100vw - 455px), 660px);
+  }
+
   body.eval-bar-active .board-column {
     width: auto;
-    min-width: calc(var(--board-size) + 32px);
+    min-width: calc(var(--board-size) + 34px);
   }
 
   body.eval-bar-active .board-stage {
@@ -116,6 +121,13 @@
   .sidebar.mode-analysis #analysis-toggle-btn,
   .sidebar.mode-analysis #moves-import-btn {
     display: none !important;
+  }
+}
+
+@media (min-width: 1120px) {
+  body.eval-bar-active.dice-mode,
+  body.eval-bar-active.schrodinger-mode {
+    --board-size: min(75vh, calc(100vw - 675px), 630px);
   }
 }
 

@@ -218,6 +218,8 @@ console.log('=== Testing Multi-Variant Analysis Engine, PGN/FEN Import, Schrödi
       setNet: (patch) => Object.assign(net, patch),
       setState: (st) => { gameState = st; viewPly = st.moveHistory.length; },
       isSecret: () => isSecretAssistActive(),
+      isSecretEval: () => isSecretEvalVisible(),
+      renderEval: () => renderEvalBar(),
       loadImport: (txt, v) => loadImportedPgnOrFen(txt, v),
       setAnalysis: (on) => setAnalysisModeEnabled(on),
       getAnalysis: () => analysisState,
@@ -229,33 +231,53 @@ console.log('=== Testing Multi-Variant Analysis Engine, PGN/FEN Import, Schrödi
 
   const api = sandbox.__anApi;
 
-  // Normal name: secret assist is OFF
+  // Normal name: secret assist & eval bar are OFF
   api.setNet({ mode: 'online', myColor: 'w', myName: 'Alice' });
   api.setState(engine.createInitialState('cannibal'));
+  api.renderEval();
   assert.strictEqual(api.isSecret(), false, 'Normal name never triggers secret assist');
+  assert.strictEqual(api.isSecretEval(), false, 'Normal name never shows secret Eval Bar');
+  assert(els.get('eval-bar-wrap').classList.contains('hidden'), 'Eval Bar hidden for normal name');
 
-  // Name "lol" in online game on MY turn: secret assist ON, and Eval Bar & Analysis Panel stay 100% HIDDEN!
+  // Name "lol" in online game on MY turn: secret arrows + live Eval Bar ON, Analysis Panel stays HIDDEN!
   api.setNet({ mode: 'online', myColor: 'w', myName: 'lol' });
+  api.renderEval();
   assert.strictEqual(api.isSecret(), true, 'Name "lol" activates silent best-move arrows on own turn in online match');
-  assert(els.get('eval-bar-wrap').classList.contains('hidden'), 'Secret "lol" mode keeps Eval Bar hidden');
+  assert.strictEqual(api.isSecretEval(), true, 'Name "lol" activates live Eval Bar in online match');
+  assert(!els.get('eval-bar-wrap').classList.contains('hidden'), 'Secret "lol" mode shows Eval Bar');
   assert(els.get('analysis-panel').classList.contains('hidden'), 'Secret "lol" mode keeps Analysis Panel hidden');
 
-  // Name "lol" when it is OPPONENT's turn in online game: secret assist pauses!
+  // Name "lol" when it is OPPONENT's turn in online game: arrows pause, Eval Bar stays visible!
   api.setNet({ mode: 'online', myColor: 'b', myName: 'lol' });
-  assert.strictEqual(api.isSecret(), false, 'Secret "lol" pauses when waiting for opponent turn in online game');
+  api.renderEval();
+  assert.strictEqual(api.isSecret(), false, 'Secret "lol" arrows pause when waiting for opponent turn in online game');
+  assert.strictEqual(api.isSecretEval(), true, 'Secret "lol" keeps live Eval Bar visible while waiting for opponent');
+  assert(!els.get('eval-bar-wrap').classList.contains('hidden'), 'Eval Bar stays visible on opponent turn for "lol"');
 
   // Name "lol" in Bot mode: OFF (only for games against other people!)
   api.setNet({ mode: 'bot', myColor: 'w', myName: 'lol' });
+  api.renderEval();
   assert.strictEqual(api.isSecret(), false, 'Secret "lol" does not fire in Bot matches');
+  assert.strictEqual(api.isSecretEval(), false, 'Secret "lol" Eval Bar stays hidden in Bot matches');
+  assert(els.get('eval-bar-wrap').classList.contains('hidden'), 'Eval Bar hidden in Bot mode');
 
   // Name "lol" in local game: active!
   api.setNet({ mode: 'local', myColor: 'w', myName: 'LOL' });
+  api.renderEval();
   assert.strictEqual(api.isSecret(), true, 'Case-insensitive "LOL" activates in local games too');
+  assert(!els.get('eval-bar-wrap').classList.contains('hidden'), 'Case-insensitive "LOL" shows Eval Bar in local games');
+
+  // Reset name to Guest so Analysis Mode hide test below verifies closing Analysis hides Eval Bar cleanly
+  api.setNet({ myName: 'Guest' });
+  api.renderEval();
+  assert(els.get('eval-bar-wrap').classList.contains('hidden'), 'Renaming away from "lol" hides Eval Bar immediately');
 
   // Secret arrow renders cleanly into #board-arrows SVG overlay
+  api.setNet({ myName: 'LOL' });
   api.getAnalysis().secretArrow = { isDrop: false, from: { r: 6, c: 4 }, to: { r: 4, c: 4 } };
   api.renderArrows();
   assert.strictEqual(els.get('board-arrows').children.length, 1, 'Secret "lol" arrow rendered into board SVG overlay');
+  api.setNet({ myName: 'Guest' });
 
   // Importing Cannibal PGN opens Analysis Mode, reveals Eval Bar & Analysis Panel, and auto-selects Apex Cannibal!
   const ok = api.loadImport('[Variant "Cannibal Chess"]\n1. e4 Nf6 2. e5 Nd5 3. d4 Nc6 4. c4 Nb6 5. d5 Nxe5 6. c5 Nbxd7', 'auto');
