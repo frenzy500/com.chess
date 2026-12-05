@@ -1,0 +1,275 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+const { loadAppExports, runAppInContext, REPO_DIR } = require('./load-app');
+
+const engine = loadAppExports();
+
+console.log('=== Testing Multi-Variant Analysis Engine, PGN/FEN Import, Schrödinger WASM & Secret "lol" Mode ===\n');
+
+// ---------------------------------------------------------------------------
+// 1. PGN & FEN Importer Across Standard, Cannibal, Crazyhouse & Schrödinger
+// ---------------------------------------------------------------------------
+{
+  // 1A. User's exact 58-move Cannibal Chess PGN (with self-captures Nbxd7, Kxe7, Kxh7!)
+  const cannibalPgn = `[Variant "Cannibal Chess"]
+[White "Guest"]
+[Black "Cannibal AI"]
+[TimeControl "-"]
+[Result "1-0"]
+
+1. e4 Nf6 2. e5 Nd5 3. d4 Nc6 4. c4 Nb6 5. d5 Nxe5 6. c5 Nbxd7 7. f4 Ng6 8. f5 Nge5 9. Qd4 c6 10. Bf4 Qc7 11. Nf3 f6 12. Be2 cxd5 13. Nc3 Qxc5 14. Bxe5 fxe5 15. Qxc5 Nxc5 16. Nxd5 Rb8 17. Nxe5 Bxf5 18. Bb5+ Bd7 19. Nxd7 Nxd7 20. Nc7+ Kd8 21. Ne6+ Kxe7 22. O-O-O Ne5 23. Nf4 g5 24. Nd5+ Kf7 25. Rhf1+ Kg8 26. Rf5 a6 27. Rxe5 axb5 28. Rxg5+ Bg7 29. Rf1 Rc8+ 30. Kb1 Rf8 31. Ne7+ Kxh7 32. Rh5+ Bh6 33. Rxf8 Rxf8 34. g4 Rf1+ 35. Kc2 Rf2+ 36. Kd3 Rd2+ 37. Kc3 b4+ 38. Kb3 Rd3+ 39. Kc4 Rd7 40. Nf5 Rc7+ 41. Kb3 Rc6 42. Rxh6+ Rxh6 43. Nxh6 Kxh6 44. Kxb4 Kg5 45. Kc5 Kxg4 46. Kb6 Kh3 47. Kxb7 Kxh2 48. a4 Kh3 49. a5 Kh4 50. Kc6 Kg5 51. a6 Kh6 52. Kd5 Kg7 53. Ke5 Kf8 54. a7 Ke7 55. a8=Q Kd7 56. Qb7+ Ke8 57. Ke6 Kd8 58. Qd7# 1-0`;
+
+  const parsedCan = engine.parseFenOrPgnInput(cannibalPgn);
+  assert.strictEqual(parsedCan.ok, true, `Cannibal PGN must parse cleanly: ${parsedCan.error || ''}`);
+  assert.strictEqual(parsedCan.kind, 'pgn');
+  assert.strictEqual(parsedCan.variant, 'cannibal');
+  assert.strictEqual(parsedCan.plies, 115, '58 moves (115 plies) replayed completely');
+  assert.strictEqual(parsedCan.state.status, 'checkmate');
+  assert.strictEqual(parsedCan.state.winner, 'w');
+
+  // 1B. Cannibal PGN WITHOUT [Variant] header auto-detects Cannibal on self-capture Nbxd7!
+  const headerlessCan = '1. e4 Nf6 2. e5 Nd5 3. d4 Nc6 4. c4 Nb6 5. d5 Nxe5 6. c5 Nbxd7';
+  const parsedAuto = engine.parseFenOrPgnInput(headerlessCan);
+  assert.strictEqual(parsedAuto.ok, true, `Headerless Cannibal PGN auto-detects: ${parsedAuto.error || ''}`);
+  assert.strictEqual(parsedAuto.variant, 'cannibal');
+  assert.strictEqual(parsedAuto.plies, 12);
+
+  // 1C. Standard PGN with comments, nested variations & NAGs
+  const annotatedPgn = '1. e4 {King pawn} e5 (1... c5 {Sicilian (sharp)} 2. Nf3) 2. Nf3 $1 Nc6 3. Bb5 a6 *';
+  const parsedStd = engine.parseFenOrPgnInput(annotatedPgn);
+  assert.strictEqual(parsedStd.ok, true, `Annotated Standard PGN parses cleanly: ${parsedStd.error || ''}`);
+  assert.strictEqual(parsedStd.variant, 'standard');
+  assert.strictEqual(parsedStd.plies, 6);
+
+  // 1D. Crazyhouse PGN with drop token auto-detection
+  const zhPgn = '1. e4 d5 2. exd5 Qxd5 3. P@c4 Qd8';
+  const parsedZh = engine.parseFenOrPgnInput(zhPgn);
+  assert.strictEqual(parsedZh.ok, true, `Crazyhouse PGN with drop parses cleanly: ${parsedZh.error || ''}`);
+  assert.strictEqual(parsedZh.variant, 'crazyhouse');
+  assert.strictEqual(parsedZh.plies, 6);
+
+  // 1E. Standard & Crazyhouse FEN import
+  const fenRes = engine.parseFenOrPgnInput('rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2');
+  assert.strictEqual(fenRes.ok, true);
+  assert.strictEqual(fenRes.kind, 'fen');
+  assert.strictEqual(fenRes.state.turn, 'b');
+
+  const zhFenRes = engine.parseFenOrPgnInput('4k3/Q~7/8/8/8/8/8/4K3[NPr] w - - 0 1');
+  assert.strictEqual(zhFenRes.ok, true, `Crazyhouse FEN parses cleanly: ${zhFenRes.error || ''}`);
+  assert.strictEqual(zhFenRes.variant, 'crazyhouse');
+  assert.deepStrictEqual(zhFenRes.state.pockets.w, ['n', 'p']);
+  assert.deepStrictEqual(zhFenRes.state.pockets.b, ['r']);
+  assert(zhFenRes.state.promoted.includes('1,0'), 'Promoted ~ piece tracked');
+
+  console.log('1. PASS: Universal PGN & FEN importer verified (58-move Cannibal PGN, auto-detect, comments/variations, Crazyhouse drops & FEN)!');
+}
+
+// ---------------------------------------------------------------------------
+// 2. Auto-Variant Engine Routing & Move Quality Classification
+// ---------------------------------------------------------------------------
+{
+  assert.strictEqual(engine.getAnalysisEngineKind('standard'), 'sf19');
+  assert.strictEqual(engine.getAnalysisEngineKind('crazyhouse'), 'sfmv');
+  for (const v of ['cannibal', 'secret', 'dice', 'fog', 'premove', 'schrodinger']) {
+    assert.strictEqual(engine.getAnalysisEngineKind(v), 'apex', `${v} routes to custom Apex WASM`);
+  }
+  assert.strictEqual(engine.getAnalysisEngineDisplayName('cannibal'), 'Apex Cannibal');
+  assert.strictEqual(engine.getAnalysisEngineDisplayName('schrodinger'), 'Apex Quantum');
+  assert.strictEqual(engine.getAnalysisEngineDisplayName('premove'), 'Apex Premove');
+  assert.strictEqual(engine.getAnalysisEngineDisplayName('standard'), 'Stockfish 19');
+  assert.strictEqual(engine.getAnalysisEngineDisplayName('crazyhouse'), 'Stockfish ZH');
+
+  assert.strictEqual(engine.formatEvalText(145, null), '+1.4');
+  assert.strictEqual(engine.formatEvalText(-230, null), '-2.3');
+  assert.strictEqual(engine.formatEvalText(29000, 3), '+M3');
+  assert.strictEqual(engine.formatEvalText(-29000, -2), '-M2');
+
+  assert.strictEqual(engine.classifyMoveQuality(0.1, true).tag, 'best');
+  assert.strictEqual(engine.classifyMoveQuality(8.0, false).tag, 'inaccuracy');
+  assert.strictEqual(engine.classifyMoveQuality(16.0, false).tag, 'mistake');
+  assert.strictEqual(engine.classifyMoveQuality(30.0, false).tag, 'blunder');
+
+  console.log('2. PASS: Auto-variant engine router, eval formatting & move classification verified!');
+}
+
+// ---------------------------------------------------------------------------
+// 3. Schrödinger's Chess Compiled Apex WASM Verification (Parity + Search)
+// ---------------------------------------------------------------------------
+{
+  const wasmBytes = fs.readFileSync(path.join(REPO_DIR, 'assets/engine/custom/apex_engine.wasm'));
+  const inst = new WebAssembly.Instance(new WebAssembly.Module(wasmBytes), {
+    env: { js_now_ms: () => performance.now() }
+  });
+  const ex = inst.exports;
+  ex.init_engine(16);
+
+  const writeStr = (s) => {
+    const enc = new TextEncoder().encode(s);
+    const ptr = ex.get_io_ptr();
+    new Uint8Array(ex.memory.buffer, ptr, enc.length).set(enc);
+    return enc.length;
+  };
+  const readStr = (len) => new TextDecoder().decode(new Uint8Array(ex.memory.buffer, ex.get_io_ptr(), len));
+
+  const startSch = 'mmmmkmmm/pppppppp/8/8/8/8/PPPPPPPP/MMMMKMMM w KQkq - 0 1|w:0,0,0,0,0,0,0,0,0,0,0|b:0,0,0,0,0,0,0,0,0,0,0';
+  const wasmMoves = readStr(ex.dump_legal_moves(6, writeStr(startSch), 64, 64, 0x3f, 1)).trim().split(' ');
+  const jsSchState = engine.createInitialState('schrodinger');
+  const jsMoves = engine
+    .getAllLegalMoves(jsSchState, 'w')
+    .map((m) => 'abcdefgh'[m.from.c] + (8 - m.from.r) + 'abcdefgh'[m.to.c] + (8 - m.to.r) + (m.promotion ? 'q' : ''))
+    .sort();
+  assert.deepStrictEqual(wasmMoves, jsMoves, 'Schrödinger starting legal moves match JS 100%');
+
+  const schRes = JSON.parse(readStr(ex.search_position(6, writeStr(startSch), 10, 350, 3, 64, 64, 0x3f, 1)));
+  assert(schRes.best && schRes.best.length >= 4 && schRes.depth >= 5, `Schrödinger WASM searches deeply (d${schRes.depth})`);
+  assert(Array.isArray(schRes.cands) && schRes.cands.length >= 2, 'Schrödinger WASM returns MultiPV analysis lines');
+
+  console.log(`3. PASS: Schrödinger compiled WASM verified (startpos parity 100%, MultiPV search d${schRes.depth})!`);
+}
+
+// ---------------------------------------------------------------------------
+// 4. Secret "lol" Mode Rules & Analysis Studio UI Integration
+// ---------------------------------------------------------------------------
+{
+  function makeEl(id = '') {
+    const classes = new Set();
+    const attrs = new Map();
+    const listeners = {};
+    return {
+      id,
+      value: '',
+      textContent: '',
+      innerHTML: '',
+      checked: true,
+      disabled: false,
+      style: {
+        setProperty(k, v) { this[k] = v; }
+      },
+      dataset: {},
+      children: [],
+      classList: {
+        add(...cs) { cs.forEach((c) => classes.add(c)); },
+        remove(...cs) { cs.forEach((c) => classes.delete(c)); },
+        toggle(c, force) {
+          if (force === undefined) {
+            if (classes.has(c)) classes.delete(c);
+            else classes.add(c);
+          } else if (force) classes.add(c);
+          else classes.delete(c);
+        },
+        contains(c) { return classes.has(c); }
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k); },
+      addEventListener(ev, fn) { (listeners[ev] = listeners[ev] || []).push(fn); },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      appendChild(ch) { this.children.push(ch); return ch; },
+      append(...chs) { this.children.push(...chs); },
+      replaceChildren(...chs) { this.children = [...chs]; },
+      focus() {},
+      getBoundingClientRect() { return { left: 0, top: 0, width: 260, height: 54 }; }
+    };
+  }
+
+  const els = new Map();
+  const getEl = (id) => {
+    if (!els.has(id)) els.set(id, makeEl(id));
+    return els.get(id);
+  };
+  getEl('eval-bar-wrap').classList.add('hidden');
+  getEl('analysis-panel').classList.add('hidden');
+  getEl('pgn-import-backdrop').classList.add('hidden');
+
+  const sandbox = runAppInContext(
+    {
+      document: {
+        readyState: 'complete',
+        body: makeEl('body'),
+        getElementById: getEl,
+        createElement: (tag) => makeEl(tag),
+        createElementNS: (_ns, tag) => makeEl(tag),
+        createDocumentFragment: () => makeEl('frag'),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener: () => {}
+      },
+      window: {
+        location: { search: '', pathname: '/', hash: '', origin: 'https://example.test' },
+        history: { replaceState: () => {} },
+        addEventListener: () => {},
+        innerWidth: 1280,
+        innerHeight: 800
+      },
+      localStorage: { getItem: () => null, setItem: () => {} },
+      URLSearchParams,
+      performance,
+      navigator: { clipboard: { writeText: async () => {} } },
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      setInterval: () => 0,
+      clearInterval: () => {}
+    },
+    `
+    globalThis.__anApi = {
+      setNet: (patch) => Object.assign(net, patch),
+      setState: (st) => { gameState = st; viewPly = st.moveHistory.length; },
+      isSecret: () => isSecretAssistActive(),
+      loadImport: (txt, v) => loadImportedPgnOrFen(txt, v),
+      setAnalysis: (on) => setAnalysisModeEnabled(on),
+      getAnalysis: () => analysisState,
+      getState: () => gameState,
+      renderArrows: () => renderArrowsOverlay()
+    };
+    `
+  );
+
+  const api = sandbox.__anApi;
+
+  // Normal name: secret assist is OFF
+  api.setNet({ mode: 'online', myColor: 'w', myName: 'Alice' });
+  api.setState(engine.createInitialState('cannibal'));
+  assert.strictEqual(api.isSecret(), false, 'Normal name never triggers secret assist');
+
+  // Name "lol" in online game on MY turn: secret assist ON, and Eval Bar & Analysis Panel stay 100% HIDDEN!
+  api.setNet({ mode: 'online', myColor: 'w', myName: 'lol' });
+  assert.strictEqual(api.isSecret(), true, 'Name "lol" activates silent best-move arrows on own turn in online match');
+  assert(els.get('eval-bar-wrap').classList.contains('hidden'), 'Secret "lol" mode keeps Eval Bar hidden');
+  assert(els.get('analysis-panel').classList.contains('hidden'), 'Secret "lol" mode keeps Analysis Panel hidden');
+
+  // Name "lol" when it is OPPONENT's turn in online game: secret assist pauses!
+  api.setNet({ mode: 'online', myColor: 'b', myName: 'lol' });
+  assert.strictEqual(api.isSecret(), false, 'Secret "lol" pauses when waiting for opponent turn in online game');
+
+  // Name "lol" in Bot mode: OFF (only for games against other people!)
+  api.setNet({ mode: 'bot', myColor: 'w', myName: 'lol' });
+  assert.strictEqual(api.isSecret(), false, 'Secret "lol" does not fire in Bot matches');
+
+  // Name "lol" in local game: active!
+  api.setNet({ mode: 'local', myColor: 'w', myName: 'LOL' });
+  assert.strictEqual(api.isSecret(), true, 'Case-insensitive "LOL" activates in local games too');
+
+  // Secret arrow renders cleanly into #board-arrows SVG overlay
+  api.getAnalysis().secretArrow = { isDrop: false, from: { r: 6, c: 4 }, to: { r: 4, c: 4 } };
+  api.renderArrows();
+  assert.strictEqual(els.get('board-arrows').children.length, 1, 'Secret "lol" arrow rendered into board SVG overlay');
+
+  // Importing Cannibal PGN opens Analysis Mode, reveals Eval Bar & Analysis Panel, and auto-selects Apex Cannibal!
+  const ok = api.loadImport('[Variant "Cannibal Chess"]\n1. e4 Nf6 2. e5 Nd5 3. d4 Nc6 4. c4 Nb6 5. d5 Nxe5 6. c5 Nbxd7', 'auto');
+  assert.strictEqual(ok, true);
+  assert.strictEqual(api.getState().variant, 'cannibal');
+  assert.strictEqual(api.getAnalysis().enabled, true);
+  assert(!els.get('eval-bar-wrap').classList.contains('hidden'), 'Eval Bar visible in Analysis Mode');
+  assert(!els.get('analysis-panel').classList.contains('hidden'), 'Analysis Panel visible in Analysis Mode');
+  assert.strictEqual(els.get('analysis-engine-badge').textContent, 'Apex Cannibal', 'Auto-selected Apex Cannibal engine');
+
+  api.setAnalysis(false);
+  assert(els.get('eval-bar-wrap').classList.contains('hidden'), 'Closing Analysis Mode hides Eval Bar');
+
+  console.log('4. PASS: Secret "lol" stealth rules, SVG arrow rendering & Analysis Studio PGN/FEN flow verified!');
+}
+
+console.log('\nALL ANALYSIS, PGN/FEN & SECRET MODE TESTS PASSED!');

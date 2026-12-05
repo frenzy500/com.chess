@@ -1,5 +1,6 @@
 use crate::attacks::*;
 use crate::pst::*;
+use crate::schrodinger::*;
 use crate::types::*;
 use crate::zobrist::ZOBRIST;
 
@@ -26,11 +27,15 @@ pub struct Undo {
     pub secret_sq: [u8; 2],
     pub secret_rev: [bool; 2],
     pub moved_piece: u8,
+    pub castle_corner_was_qm: bool,
+    pub sch: [SchrodingerSide; 2],
+    pub collapsed: [(u8, u8, u8, u8); 16], // (color, sq, old_pt, new_pt)
+    pub collapsed_len: u8,
 }
 
 #[derive(Clone)]
 pub struct Board {
-    pub pieces: [[u64; 6]; 2],
+    pub pieces: [[u64; 10]; 2],
     pub occ: [u64; 2],
     pub all_occ: u64,
     pub mailbox: [u8; 64],
@@ -46,13 +51,14 @@ pub struct Board {
     pub phase: i32,
     pub secret_sq: [u8; 2],
     pub secret_rev: [bool; 2],
+    pub sch: [SchrodingerSide; 2],
     pub history_hashes: Vec<u64>,
 }
 
 impl Board {
     pub fn empty(variant: u8) -> Self {
         Self {
-            pieces: [[0; 6]; 2],
+            pieces: [[0; 10]; 2],
             occ: [0; 2],
             all_occ: 0,
             mailbox: [NONE_PIECE; 64],
@@ -68,13 +74,22 @@ impl Board {
             phase: 0,
             secret_sq: [NO_SQ; 2],
             secret_rev: [true; 2],
+            sch: [SchrodingerSide::default(); 2],
             history_hashes: Vec::with_capacity(256),
         }
     }
 
     pub fn from_fen(fen: &str, variant: u8) -> Self {
         let mut b = Self::empty(variant);
-        let parts: Vec<&str> = fen.split_whitespace().collect();
+        // Optional Schrödinger trailer after '|': "<fen>|w:pL,pD,cQ,cR,cBL,cBD,cN,cRQ,cQBL,cQBD,cQM|b:..."
+        let mut main_fen = fen;
+        let mut sch_trailer: Option<&str> = None;
+        if let Some(bar_idx) = fen.find('|') {
+            main_fen = &fen[..bar_idx];
+            sch_trailer = Some(&fen[bar_idx + 1..]);
+        }
+
+        let parts: Vec<&str> = main_fen.split_whitespace().collect();
         if parts.is_empty() {
             return b;
         }
@@ -95,6 +110,10 @@ impl Board {
                     'r' => ROOK,
                     'q' => QUEEN,
                     'k' => KING,
+                    'm' => QM,
+                    't' => RQ,
+                    'l' => BL,
+                    'd' => BD,
                     _ => continue,
                 };
                 if r >= 0 && r < 8 && f >= 0 && f < 8 {
@@ -129,6 +148,36 @@ impl Board {
         if parts.len() > 4 {
             if let Ok(hm) = parts[4].parse::<u16>() {
                 b.halfmove = hm;
+            }
+        }
+        if let Some(tr) = sch_trailer {
+            for seg in tr.split('|') {
+                let (col, rest) = if let Some(r_str) = seg.strip_prefix("w:") {
+                    (WHITE, r_str)
+                } else if let Some(r_str) = seg.strip_prefix("b:") {
+                    (BLACK, r_str)
+                } else {
+                    continue;
+                };
+                let nums: Vec<u8> = rest
+                    .split(',')
+                    .map(|x| x.trim().parse::<u8>().unwrap_or(0))
+                    .collect();
+                if nums.len() >= 11 {
+                    b.sch[col] = SchrodingerSide {
+                        promo_l: nums[0],
+                        promo_d: nums[1],
+                        cap_q: nums[2],
+                        cap_r: nums[3],
+                        cap_bl: nums[4],
+                        cap_bd: nums[5],
+                        cap_n: nums[6],
+                        cap_rq: nums[7],
+                        cap_qbl: nums[8],
+                        cap_qbd: nums[9],
+                        cap_qm: nums[10],
+                    };
+                }
             }
         }
         b.recompute_hashes();
@@ -194,7 +243,7 @@ impl Board {
         let mut h = 0u64;
         let mut ph = 0u64;
         for c in 0..2 {
-            for p in 0..6 {
+            for p in 0..NUM_PIECES {
                 let mut bb = self.pieces[c][p];
                 while bb != 0 {
                     let sq = bb.trailing_zeros() as usize;
@@ -219,6 +268,10 @@ impl Board {
                     h ^= ZOBRIST.secret_sq[c][self.secret_sq[c] as usize];
                 }
             }
+        }
+        if self.variant == VARIANT_SCHRODINGER {
+            h ^= hash_schrodinger_side(WHITE, &self.sch[WHITE]);
+            h ^= hash_schrodinger_side(BLACK, &self.sch[BLACK]);
         }
         self.hash = h;
         self.pawn_hash = ph;
@@ -274,6 +327,55 @@ impl Board {
         if (rook_attacks(sq, occ) & (self.pieces[opp][ROOK] | queens)) != 0 {
             return true;
         }
+        if self.variant == VARIANT_SCHRODINGER {
+            let an = analyze_side(&self.pieces[opp], &self.sch[opp]);
+            if an.feasible {
+                let mut qm = self.pieces[opp][QM];
+                while qm != 0 {
+                    let s = qm.trailing_zeros() as usize;
+                    qm &= qm - 1;
+                    let roles = valid_roles_for_sq(&an, QM, s);
+                    let sb = 1u64 << s;
+                    if (roles & ROLE_N) != 0 && (knight_attacks(sq) & sb) != 0 {
+                        return true;
+                    }
+                    if (roles & (ROLE_R | ROLE_Q)) != 0 && (rook_attacks(sq, occ) & sb) != 0 {
+                        return true;
+                    }
+                    let brole = if is_light_sq(s) { ROLE_BL } else { ROLE_BD };
+                    if (roles & (brole | ROLE_Q)) != 0 && (bishop_attacks(sq, occ) & sb) != 0 {
+                        return true;
+                    }
+                }
+                let rqs = self.pieces[opp][RQ];
+                if rqs != 0 {
+                    if (an.roles_rq & (ROLE_R | ROLE_Q)) != 0 && (rook_attacks(sq, occ) & rqs) != 0 {
+                        return true;
+                    }
+                    if (an.roles_rq & ROLE_Q) != 0 && (bishop_attacks(sq, occ) & rqs) != 0 {
+                        return true;
+                    }
+                }
+                let bls = self.pieces[opp][BL];
+                if bls != 0 {
+                    if (an.roles_bl & (ROLE_BL | ROLE_Q)) != 0 && (bishop_attacks(sq, occ) & bls) != 0 {
+                        return true;
+                    }
+                    if (an.roles_bl & ROLE_Q) != 0 && (rook_attacks(sq, occ) & bls) != 0 {
+                        return true;
+                    }
+                }
+                let bds = self.pieces[opp][BD];
+                if bds != 0 {
+                    if (an.roles_bd & (ROLE_BD | ROLE_Q)) != 0 && (bishop_attacks(sq, occ) & bds) != 0 {
+                        return true;
+                    }
+                    if (an.roles_bd & ROLE_Q) != 0 && (rook_attacks(sq, occ) & bds) != 0 {
+                        return true;
+                    }
+                }
+            }
+        }
         false
     }
 
@@ -306,7 +408,7 @@ impl Board {
     // Fast O(1) pseudo-legality check so TT move can be tried BEFORE generating all 50-70 moves!
     #[inline]
     pub fn is_pseudo_legal(&self, mv: Move) -> bool {
-        if mv.is_none() {
+        if mv.is_none() || self.variant == VARIANT_SCHRODINGER {
             return false;
         }
         let from = mv.from();
@@ -462,6 +564,55 @@ impl Board {
         false
     }
 
+    fn resolve_schrodinger_side(&mut self, color: usize, undo: &mut Undo) {
+        let an = analyze_side(&self.pieces[color], &self.sch[color]);
+        if !an.feasible {
+            return;
+        }
+        for pt in [QM, RQ, BL, BD] {
+            let mut bb = self.pieces[color][pt];
+            while bb != 0 {
+                let sq = bb.trailing_zeros() as usize;
+                bb &= bb - 1;
+                let roles = valid_roles_for_sq(&an, pt, sq);
+                if let Some(concrete) = single_role_to_piece(roles) {
+                    if (undo.collapsed_len as usize) < 16 {
+                        undo.collapsed[undo.collapsed_len as usize] =
+                            (color as u8, sq as u8, pt as u8, concrete as u8);
+                        undo.collapsed_len += 1;
+                    }
+                    self.remove_piece(color, pt, sq);
+                    self.put_piece(color, concrete, sq);
+                }
+            }
+        }
+        // Collapse captured quantum pieces in pool counters if forced
+        if self.sch[color].cap_rq > 0 {
+            if let Some(c) = single_role_to_piece(an.roles_rq) {
+                let n = self.sch[color].cap_rq;
+                self.sch[color].cap_rq = 0;
+                if c == ROOK { self.sch[color].cap_r += n; }
+                else if c == QUEEN { self.sch[color].cap_q += n; }
+            }
+        }
+        if self.sch[color].cap_qbl > 0 {
+            if let Some(c) = single_role_to_piece(an.roles_bl) {
+                let n = self.sch[color].cap_qbl;
+                self.sch[color].cap_qbl = 0;
+                if c == BISHOP { self.sch[color].cap_bl += n; }
+                else if c == QUEEN { self.sch[color].cap_q += n; }
+            }
+        }
+        if self.sch[color].cap_qbd > 0 {
+            if let Some(c) = single_role_to_piece(an.roles_bd) {
+                let n = self.sch[color].cap_qbd;
+                self.sch[color].cap_qbd = 0;
+                if c == BISHOP { self.sch[color].cap_bd += n; }
+                else if c == QUEEN { self.sch[color].cap_q += n; }
+            }
+        }
+    }
+
     #[inline]
     pub fn make_move(&mut self, mv: Move) -> Undo {
         let turn_color = self.side;
@@ -471,6 +622,7 @@ impl Board {
         let flag = mv.flag();
         let us = self.color_at(from);
         let moved = self.mailbox[from] as usize;
+        let is_sch = self.variant == VARIANT_SCHRODINGER;
 
         let mut undo = Undo {
             castling: self.castling,
@@ -483,7 +635,16 @@ impl Board {
             secret_sq: self.secret_sq,
             secret_rev: self.secret_rev,
             moved_piece: moved as u8,
+            castle_corner_was_qm: false,
+            sch: self.sch,
+            collapsed: [(0, 0, 0, 0); 16],
+            collapsed_len: 0,
         };
+
+        if is_sch {
+            self.hash ^= hash_schrodinger_side(WHITE, &self.sch[WHITE]);
+            self.hash ^= hash_schrodinger_side(BLACK, &self.sch[BLACK]);
+        }
 
         // Clear old ep hash
         if self.ep_sq < 64 {
@@ -524,23 +685,91 @@ impl Board {
                     self.secret_sq[cap_color] = NO_SQ;
                     self.secret_rev[cap_color] = true;
                 }
+                if is_sch {
+                    match cap_piece as usize {
+                        QUEEN => self.sch[cap_color].cap_q += 1,
+                        ROOK => self.sch[cap_color].cap_r += 1,
+                        BISHOP => {
+                            if is_light_sq(to) {
+                                self.sch[cap_color].cap_bl += 1;
+                            } else {
+                                self.sch[cap_color].cap_bd += 1;
+                            }
+                        }
+                        KNIGHT => self.sch[cap_color].cap_n += 1,
+                        RQ => self.sch[cap_color].cap_rq += 1,
+                        BL => self.sch[cap_color].cap_qbl += 1,
+                        BD => self.sch[cap_color].cap_qbd += 1,
+                        QM => self.sch[cap_color].cap_qm += 1,
+                        _ => {}
+                    }
+                }
                 reset_hm = true;
             }
         }
 
-        // Handle move / promotion / castle / secret queen
+        // Handle move / promotion / castle / secret queen / schrodinger
         if mv.is_promo() {
-            let promo = mv.promo_piece();
+            let promo = if is_sch {
+                if is_light_sq(to) {
+                    self.sch[us].promo_l += 1;
+                } else {
+                    self.sch[us].promo_d += 1;
+                }
+                QM
+            } else {
+                mv.promo_piece()
+            };
             self.remove_piece(us, moved, from);
             self.put_piece(us, promo, to);
         } else if flag == FLAG_CASTLE_K {
             self.move_piece(us, KING, from, to);
             let (rf, rt) = if us == WHITE { (7, 5) } else { (63, 61) };
-            self.move_piece(us, ROOK, rf, rt);
+            if is_sch && self.mailbox[rf] as usize == QM {
+                undo.castle_corner_was_qm = true;
+                self.remove_piece(us, QM, rf);
+                self.put_piece(us, ROOK, rt);
+            } else {
+                self.move_piece(us, ROOK, rf, rt);
+            }
         } else if flag == FLAG_CASTLE_Q {
             self.move_piece(us, KING, from, to);
             let (rf, rt) = if us == WHITE { (0, 3) } else { (56, 59) };
-            self.move_piece(us, ROOK, rf, rt);
+            if is_sch && self.mailbox[rf] as usize == QM {
+                undo.castle_corner_was_qm = true;
+                self.remove_piece(us, QM, rf);
+                self.put_piece(us, ROOK, rt);
+            } else {
+                self.move_piece(us, ROOK, rf, rt);
+            }
+        } else if is_sch && is_quantum_piece(moved) {
+            let dr = ((to >> 3) as i32 - (from >> 3) as i32).abs();
+            let df = ((to & 7) as i32 - (from & 7) as i32).abs();
+            let is_knight = (dr == 2 && df == 1) || (dr == 1 && df == 2);
+            let is_straight = (dr == 0 || df == 0) && (dr + df > 0);
+            let is_diag = dr == df && dr > 0;
+            let new_pt = match moved {
+                QM => {
+                    if is_knight {
+                        KNIGHT
+                    } else if is_straight {
+                        RQ
+                    } else if is_light_sq(from) {
+                        BL
+                    } else {
+                        BD
+                    }
+                }
+                RQ => {
+                    if is_diag { QUEEN } else { RQ }
+                }
+                BL | BD => {
+                    if is_straight { QUEEN } else { moved }
+                }
+                _ => moved,
+            };
+            self.remove_piece(us, moved, from);
+            self.put_piece(us, new_pt, to);
         } else {
             // Check Secret Queen unrevealed mover
             let is_unrev_sq = self.variant == VARIANT_SECRET_QUEEN
@@ -581,6 +810,13 @@ impl Board {
             }
         }
 
+        if is_sch {
+            self.resolve_schrodinger_side(WHITE, &mut undo);
+            self.resolve_schrodinger_side(BLACK, &mut undo);
+            self.hash ^= hash_schrodinger_side(WHITE, &self.sch[WHITE]);
+            self.hash ^= hash_schrodinger_side(BLACK, &self.sch[BLACK]);
+        }
+
         // Set en passant square on double push (only when moving own piece)
         if flag == FLAG_DOUBLE_PUSH && us == turn_color {
             let ep = if us == WHITE { from + 8 } else { from - 8 };
@@ -607,6 +843,15 @@ impl Board {
         let prev_side = next_side ^ 1;
         self.side = prev_side;
 
+        // First reverse any Schrödinger automatic collapses
+        if undo.collapsed_len > 0 {
+            for k in (0..(undo.collapsed_len as usize)).rev() {
+                let (col, sq, old_pt, new_pt) = undo.collapsed[k];
+                self.remove_piece(col as usize, new_pt as usize, sq as usize);
+                self.put_piece(col as usize, old_pt as usize, sq as usize);
+            }
+        }
+
         let from = mv.from();
         let to = mv.to();
         let flag = mv.flag();
@@ -614,17 +859,27 @@ impl Board {
         let moved = undo.moved_piece as usize;
 
         if mv.is_promo() {
-            let promo = mv.promo_piece();
-            self.remove_piece(us, promo, to);
+            let cur_at_to = self.mailbox[to] as usize;
+            self.remove_piece(us, cur_at_to, to);
             self.put_piece(us, moved, from);
         } else if flag == FLAG_CASTLE_K {
             self.move_piece(us, KING, to, from);
             let (rf, rt) = if us == WHITE { (7, 5) } else { (63, 61) };
-            self.move_piece(us, ROOK, rt, rf);
+            if undo.castle_corner_was_qm {
+                self.remove_piece(us, ROOK, rt);
+                self.put_piece(us, QM, rf);
+            } else {
+                self.move_piece(us, ROOK, rt, rf);
+            }
         } else if flag == FLAG_CASTLE_Q {
             self.move_piece(us, KING, to, from);
             let (rf, rt) = if us == WHITE { (0, 3) } else { (56, 59) };
-            self.move_piece(us, ROOK, rt, rf);
+            if undo.castle_corner_was_qm {
+                self.remove_piece(us, ROOK, rt);
+                self.put_piece(us, QM, rf);
+            } else {
+                self.move_piece(us, ROOK, rt, rf);
+            }
         } else {
             let cur_at_to = self.mailbox[to] as usize;
             if cur_at_to != moved {
@@ -649,6 +904,7 @@ impl Board {
         self.halfmove = undo.halfmove;
         self.secret_sq = undo.secret_sq;
         self.secret_rev = undo.secret_rev;
+        self.sch = undo.sch;
         self.hash = undo.hash;
         self.pawn_hash = undo.pawn_hash;
     }
@@ -707,19 +963,18 @@ impl Board {
         let flag = mv.flag();
 
         let next_victim = if mv.is_promo() {
-            mv.promo_piece()
+            if self.variant == VARIANT_SCHRODINGER { QM } else { mv.promo_piece() }
         } else {
-            self.mailbox[from] as usize
+            (self.mailbox[from] as usize).min(NUM_PIECES)
         };
 
         let mut balance = if flag == FLAG_EN_PASSANT {
             SEE_VALUE[PAWN]
         } else if mv.is_capture() {
             let cap = self.mailbox[to] as usize;
-            if cap >= 6 {
+            if cap >= NUM_PIECES {
                 0
             } else if self.color_at(to) == self.side {
-                // Friendly Cannibal capture starts by sacrificing our own captured piece!
                 -SEE_VALUE[cap]
             } else {
                 SEE_VALUE[cap]

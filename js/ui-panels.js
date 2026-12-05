@@ -8,6 +8,9 @@ function syncMyNameFromInput() {
   try {
     localStorage.setItem('chess_display_name', dom.nameInput.value.slice(0, 18));
   } catch (_) {}
+  if (typeof triggerSecretAssistIfNeeded === 'function') {
+    triggerSecretAssistIfNeeded();
+  }
 }
 
 function hideVariantTooltip() {

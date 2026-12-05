@@ -1,4 +1,4 @@
-/* Dedicated Web Worker for Apex Compiled WASM Variant Engine (+ JS Fallback) */
+/* Dedicated Web Worker for Apex Compiled WASM Variant Engine (All 6 Custom Variants + Analysis) */
 'use strict';
 
 const querySuffix =
@@ -20,7 +20,21 @@ const APEX_VARIANT_IDS = Object.freeze({
   secret: 2,
   dice: 3,
   fog: 4,
-  premove: 5
+  premove: 5,
+  schrodinger: 6
+});
+
+const SCH_PIECE_CHAR = Object.freeze({
+  p: 'p',
+  n: 'n',
+  b: 'b',
+  r: 'r',
+  q: 'q',
+  k: 'k',
+  qm: 'm',
+  rq: 't',
+  bl: 'l',
+  bd: 'd'
 });
 
 let apexPromise = null;
@@ -60,8 +74,76 @@ async function ensureApexWasm() {
   return apexPromise;
 }
 
-function boardFrameToFen(frame) {
+function stateToSchrodingerFen(state) {
+  const rows = [];
+  for (let r = 0; r < 8; r++) {
+    let rowStr = '';
+    let empty = 0;
+    for (let c = 0; c < 8; c++) {
+      const code = state.board[r][c];
+      if (!code) {
+        empty++;
+      } else {
+        if (empty > 0) {
+          rowStr += String(empty);
+          empty = 0;
+        }
+        const ch = SCH_PIECE_CHAR[code.slice(1)] || 'm';
+        rowStr += code[0] === 'w' ? ch.toUpperCase() : ch;
+      }
+    }
+    if (empty > 0) rowStr += String(empty);
+    rows.push(rowStr);
+  }
+  const turn = state.turn === 'b' ? 'b' : 'w';
+  let cr = '';
+  if (state.castling?.wK) cr += 'K';
+  if (state.castling?.wQ) cr += 'Q';
+  if (state.castling?.bK) cr += 'k';
+  if (state.castling?.bQ) cr += 'q';
+  if (!cr) cr = '-';
+  const ep =
+    state.enPassant && inBounds(state.enPassant.r, state.enPassant.c)
+      ? coordToAlgebraic(state.enPassant.r, state.enPassant.c)
+      : '-';
+  const hmc = Math.max(0, Math.floor(Number(state.halfMoveClock) || 0));
+  const fmn = Math.max(1, Math.floor(Number(state.fullMoveNumber) || 1));
+
+  const encodeSide = (col) => {
+    const enemy = col === 'w' ? 'b' : 'w';
+    const meta = (state.schrodinger && state.schrodinger[col]) || {};
+    const caps = (state.captured && state.captured[enemy]) || [];
+    const cnt = { q: 0, r: 0, n: 0, rq: 0, bl: 0, bd: 0, qm: 0 };
+    let capB = 0;
+    for (const t of caps) {
+      if (t === 'b') capB++;
+      else if (cnt[t] !== undefined) cnt[t]++;
+    }
+    const cL = Math.max(0, Math.min(capB, Number(meta.capL) || 0));
+    const cD = Math.max(0, Math.min(capB - cL, Number(meta.capD) || 0));
+    return [
+      Number(meta.promoL) || 0,
+      Number(meta.promoD) || 0,
+      cnt.q,
+      cnt.r,
+      cL,
+      cD,
+      cnt.n,
+      cnt.rq,
+      cnt.bl,
+      cnt.bd,
+      cnt.qm
+    ].join(',');
+  };
+
+  return `${rows.join('/')} ${turn} ${cr} ${ep} ${hmc} ${fmn}|w:${encodeSide('w')}|b:${encodeSide('b')}`;
+}
+
+function boardFrameToFen(frame, isSchrodinger = false) {
   if (!frame || !Array.isArray(frame.board)) return '';
+  if (isSchrodinger) {
+    return stateToSchrodingerFen(frame);
+  }
   const rows = [];
   for (let r = 0; r < 8; r++) {
     let rowStr = '';
@@ -93,13 +175,14 @@ function boardFrameToFen(frame) {
 }
 
 function buildApexPayload(state) {
-  const curFen = stateToFEN(state, false);
+  const isSch = (state.variant || 'standard') === 'schrodinger';
+  const curFen = isSch ? stateToSchrodingerFen(state) : stateToFEN(state, false);
   const frames = Array.isArray(state.historyFrames) ? state.historyFrames : [];
   if (frames.length <= 1) return curFen;
   const start = Math.max(0, frames.length - 45);
   const lines = [curFen];
   for (let i = start; i < frames.length - 1; i++) {
-    const hf = boardFrameToFen(frames[i]);
+    const hf = boardFrameToFen(frames[i], isSch);
     if (hf) lines.push(hf);
   }
   return lines.join('\n');
@@ -111,7 +194,7 @@ function getApexSearchParams(variant, elo, customBudgetMs) {
   if (isGod) {
     return {
       maxDepth: 64,
-      timeMs: customBudgetMs || 3200,
+      timeMs: customBudgetMs || (variant === 'schrodinger' ? 2800 : 3200),
       multiPv: 1
     };
   }
@@ -123,7 +206,6 @@ function getApexSearchParams(variant, elo, customBudgetMs) {
       multiPv: 1
     };
   }
-  // Calibrated human-like strength for 400..2150 using real WASM MultiPV!
   const t = Math.max(0, (e - 400) / 1750);
   return {
     maxDepth: Math.max(2, Math.round(2 + t * 10)),
@@ -152,14 +234,8 @@ function runApexRawSearch(instance, variantId, payload, maxDepth, timeMs, multiP
   return JSON.parse(outStr);
 }
 
-function searchApexDirectVariant(instance, state, botColor, elo, customBudgetMs) {
+function extractVariantExtraArgs(state) {
   const variant = state.variant || 'standard';
-  const variantId = APEX_VARIANT_IDS[variant];
-  if (variantId === undefined) return null;
-
-  const params = getApexSearchParams(variant, elo, customBudgetMs);
-  const payload = buildApexPayload(state);
-
   let wSq = 64;
   let bSq = 64;
   if (variant === 'secret' && state.secretQueens) {
@@ -173,7 +249,7 @@ function searchApexDirectVariant(instance, state, botColor, elo, customBudgetMs)
 
   let diceMask = 0x3f;
   let diceCastle = 1;
-  if (variant === 'dice' && state.dice) {
+  if (variant === 'dice' && state.dice && state.dice.rolled !== false) {
     if (state.dice.isDoubles) {
       diceMask = 0x7f;
       diceCastle = 1;
@@ -185,6 +261,18 @@ function searchApexDirectVariant(instance, state, botColor, elo, customBudgetMs)
       diceCastle = canCastleWithDice(state.dice) ? 1 : 0;
     }
   }
+  return { wSq, bSq, diceMask, diceCastle };
+}
+
+function searchApexDirectVariant(instance, state, botColor, elo, customBudgetMs, forceMultiPv = 0) {
+  const variant = state.variant || 'standard';
+  const variantId = APEX_VARIANT_IDS[variant];
+  if (variantId === undefined) return null;
+
+  const params = getApexSearchParams(variant, elo, customBudgetMs);
+  const multiPv = forceMultiPv > 0 ? forceMultiPv : params.multiPv;
+  const payload = buildApexPayload(state);
+  const { wSq, bSq, diceMask, diceCastle } = extractVariantExtraArgs(state);
 
   const raw = runApexRawSearch(
     instance,
@@ -192,7 +280,7 @@ function searchApexDirectVariant(instance, state, botColor, elo, customBudgetMs)
     payload,
     params.maxDepth,
     params.timeMs,
-    params.multiPv,
+    multiPv,
     wSq,
     bSq,
     diceMask,
@@ -201,7 +289,7 @@ function searchApexDirectVariant(instance, state, botColor, elo, customBudgetMs)
 
   let chosenUci = raw.best;
   let chosenScore = raw.eval || 0;
-  if (params.multiPv > 1 && Array.isArray(raw.cands) && raw.cands.length > 1) {
+  if (forceMultiPv === 0 && multiPv > 1 && Array.isArray(raw.cands) && raw.cands.length > 1) {
     const picked = selectBotMoveByElo(raw.cands, elo);
     if (picked && picked.uci) {
       chosenUci = picked.uci;
@@ -219,7 +307,262 @@ function searchApexDirectVariant(instance, state, botColor, elo, customBudgetMs)
     move: resolved,
     evalCp: chosenScore,
     depth: raw.depth || 0,
-    nodes: raw.nodes || 0
+    seldepth: raw.seldepth || 0,
+    nodes: raw.nodes || 0,
+    nps: raw.nps || 0,
+    pv: raw.pv || '',
+    cands: Array.isArray(raw.cands) ? raw.cands : []
+  };
+}
+
+// Upgraded Premove Chess Brain powered by Apex WASM (Zero-Cheating Blind Multi-Ply Search!)
+function searchApexPremove(instance, maskedState, botColor, elo, customBudgetMs) {
+  const e = clampBotElo(elo);
+  const vis = getPremoveVisibleState(maskedState, botColor);
+  const botMoves = getAllLegalMoves(maskedState, botColor);
+  if (botMoves.length === 0) return { move: null, evalCp: 0, depth: 0, nodes: 0 };
+  if (botMoves.length === 1) return { move: botMoves[0], evalCp: 0, depth: 1, nodes: 1 };
+
+  const oppColor = botColor === 'w' ? 'b' : 'w';
+  const totalPlies = Array.isArray(maskedState.moveHistory) ? maskedState.moveHistory.length : 0;
+  const totalBudget = customBudgetMs || (e >= 3150 ? 2400 : e >= 2200 ? 1500 : 700);
+
+  // Move 1W: zero hidden opponent move yet -> pure Apex WASM search on starting board!
+  if (totalPlies === 0) {
+    const visState = {
+      variant: 'premove',
+      board: cloneBoard(vis.board),
+      turn: botColor,
+      castling: { ...vis.castling },
+      enPassant: null,
+      status: 'playing',
+      winner: null,
+      captured: { w: [], b: [] },
+      pockets: { w: [], b: [] },
+      promoted: []
+    };
+    const fen = stateToFEN(visState, false);
+    const mpv = e < 2200 ? 5 : 1;
+    const raw = runApexRawSearch(instance, APEX_VARIANT_IDS.premove, fen, 16, Math.min(totalBudget, 1200), mpv, 64, 64, 0x3f, 1);
+    let pickUci = raw.best;
+    if (mpv > 1 && Array.isArray(raw.cands) && raw.cands.length > 1) {
+      const p = selectBotMoveByElo(raw.cands, e);
+      if (p && p.uci) pickUci = p.uci;
+    }
+    const resolved = parseUciMoveForState(pickUci, maskedState) || parseUciMoveForState(raw.best, maskedState);
+    if (resolved) {
+      return {
+        move: resolved,
+        evalCp: raw.eval || 0,
+        depth: raw.depth || 1,
+        nodes: raw.nodes || 0,
+        pv: raw.pv || '',
+        cands: raw.cands || []
+      };
+    }
+  }
+
+  // Step 1: Use Apex WASM MultiPV to find Opponent's top plausible hidden moves strictly from vis.board!
+  const oppProbeState = {
+    variant: 'premove',
+    board: cloneBoard(vis.board),
+    turn: oppColor,
+    castling: { ...vis.castling },
+    enPassant: null,
+    status: 'playing',
+    winner: null,
+    captured: { w: [], b: [] },
+    pockets: { w: [], b: [] },
+    promoted: [],
+    moveHistory: [],
+    historyFrames: [{ board: cloneBoard(vis.board), turn: oppColor, castling: { ...vis.castling } }]
+  };
+
+  const oppFen = stateToFEN(oppProbeState, false);
+  const worldCap = e >= 2400 ? 6 : e >= 1500 ? 4 : 3;
+  const oppSearchMs = Math.max(90, Math.floor(totalBudget * 0.25));
+  instance.exports.clear_hash();
+  const oppRaw = runApexRawSearch(
+    instance,
+    APEX_VARIANT_IDS.premove,
+    oppFen,
+    e >= 2400 ? 10 : 7,
+    oppSearchMs,
+    Math.min(8, worldCap + 2),
+    64,
+    64,
+    0x3f,
+    1
+  );
+
+  let totalNodes = oppRaw.nodes || 0;
+  let maxDepth = oppRaw.depth || 2;
+  const oppWorlds = [];
+
+  const oppCands =
+    Array.isArray(oppRaw.cands) && oppRaw.cands.length > 0
+      ? oppRaw.cands
+      : oppRaw.best
+        ? [{ uci: oppRaw.best, score: oppRaw.eval || 0 }]
+        : [];
+
+  for (const oc of oppCands) {
+    if (oppWorlds.length >= worldCap) break;
+    const om = parseUciMoveForState(oc.uci, oppProbeState);
+    if (!om || om.isSpeculative) continue;
+    const res = resolvePremoveMoveOnActualBoard(oppProbeState, om, oppColor);
+    if (res.fizzled) continue;
+    if (res.capturedCode && PIECE_DEFS[getPieceType(res.capturedCode)]?.isRoyal) continue;
+
+    const wb = cloneBoard(vis.board);
+    wb[res.from.r][res.from.c] = null;
+    if (res.rookMove) {
+      const rk = wb[res.rookMove.from.r][res.rookMove.from.c];
+      wb[res.rookMove.from.r][res.rookMove.from.c] = null;
+      wb[res.rookMove.to.r][res.rookMove.to.c] = rk;
+    }
+    wb[res.to.r][res.to.c] = oppColor + (res.promotion || getPieceType(res.movingCode));
+    oppWorlds.push({
+      state: {
+        variant: 'premove',
+        board: wb,
+        turn: botColor,
+        castling: { ...vis.castling },
+        enPassant: null,
+        status: 'playing',
+        winner: null,
+        captured: { w: [], b: [] },
+        pockets: { w: [], b: [] },
+        promoted: []
+      },
+      plausibility: oc.score || 0
+    });
+  }
+
+  // Always include unchanged / fizzled opponent world with modest prior weight
+  oppWorlds.push({
+    state: {
+      variant: 'premove',
+      board: cloneBoard(vis.board),
+      turn: botColor,
+      castling: { ...vis.castling },
+      enPassant: null,
+      status: 'playing',
+      winner: null,
+      captured: { w: [], b: [] },
+      pockets: { w: [], b: [] },
+      promoted: []
+    },
+    plausibility: (oppWorlds[0]?.plausibility || 0) - 240
+  });
+
+  const bestP = oppWorlds[0].plausibility;
+  let totalW = 0;
+  for (const w of oppWorlds) {
+    w.weight = Math.exp(-Math.max(0, bestP - w.plausibility) / 180);
+    totalW += w.weight;
+  }
+
+  // Step 2: Fast static pre-screen of all legal bot premoves across weighted worlds to pick top candidates
+  const quickScored = [];
+  for (const bm of botMoves) {
+    let expS = 0;
+    let worstS = Infinity;
+    for (const w of oppWorlds) {
+      const res = resolvePremoveMoveOnActualBoard(w.state, bm, botColor);
+      let s;
+      if (res.fizzled) {
+        s = evaluateFastState({ ...w.state, turn: oppColor }, botColor) - 95;
+      } else if (res.capturedCode && PIECE_DEFS[getPieceType(res.capturedCode)]?.isRoyal) {
+        s = 29000;
+      } else {
+        const nb = cloneBoard(w.state.board);
+        nb[res.from.r][res.from.c] = null;
+        if (res.rookMove) {
+          const rk = nb[res.rookMove.from.r][res.rookMove.from.c];
+          nb[res.rookMove.from.r][res.rookMove.from.c] = null;
+          nb[res.rookMove.to.r][res.rookMove.to.c] = rk;
+        }
+        nb[res.to.r][res.to.c] = botColor + (res.promotion || getPieceType(res.movingCode));
+        s = evaluateFastState({ ...w.state, board: nb, turn: oppColor }, botColor);
+      }
+      expS += (w.weight / totalW) * s;
+      if (s < worstS) worstS = s;
+    }
+    quickScored.push({ move: bm, quick: expS * 0.82 + worstS * 0.18 });
+  }
+  quickScored.sort((a, b) => b.quick - a.quick);
+
+  // Step 3: Deep multi-ply Apex WASM verification of top candidate premoves across top hidden worlds!
+  const topCandCount = Math.min(quickScored.length, e >= 2400 ? 7 : e >= 1500 ? 5 : 4);
+  const deepWorlds = oppWorlds.slice(0, Math.min(oppWorlds.length, e >= 2400 ? 4 : 3));
+  const deepTotalW = deepWorlds.reduce((a, w) => a + w.weight, 0);
+  const remainingMs = Math.max(180, totalBudget - oppSearchMs);
+  const perEvalMs = Math.max(20, Math.floor(remainingMs / Math.max(1, topCandCount * deepWorlds.length)));
+  const deepDepth = e >= 2600 ? 8 : e >= 1600 ? 6 : 4;
+
+  const finalScored = [];
+  for (let ci = 0; ci < topCandCount; ci++) {
+    const bm = quickScored[ci].move;
+    let expS = 0;
+    let worstS = Infinity;
+
+    for (const w of deepWorlds) {
+      const res = resolvePremoveMoveOnActualBoard(w.state, bm, botColor);
+      let s;
+      if (res.capturedCode && PIECE_DEFS[getPieceType(res.capturedCode)]?.isRoyal) {
+        s = 29000;
+      } else {
+        const afterState = {
+          variant: 'premove',
+          board: cloneBoard(w.state.board),
+          turn: oppColor,
+          castling: { ...w.state.castling },
+          enPassant: null,
+          status: 'playing',
+          winner: null,
+          captured: { w: [], b: [] },
+          pockets: { w: [], b: [] },
+          promoted: []
+        };
+        if (!res.fizzled) {
+          afterState.board[res.from.r][res.from.c] = null;
+          if (res.rookMove) {
+            const rk = afterState.board[res.rookMove.from.r][res.rookMove.from.c];
+            afterState.board[res.rookMove.from.r][res.rookMove.from.c] = null;
+            afterState.board[res.rookMove.to.r][res.rookMove.to.c] = rk;
+          }
+          afterState.board[res.to.r][res.to.c] = botColor + (res.promotion || getPieceType(res.movingCode));
+        }
+        const fen = stateToFEN(afterState, false);
+        const r = runApexRawSearch(instance, APEX_VARIANT_IDS.premove, fen, deepDepth, perEvalMs, 1, 64, 64, 0x3f, 1);
+        totalNodes += r.nodes || 0;
+        if ((r.depth || 0) + 1 > maxDepth) maxDepth = (r.depth || 0) + 1;
+        s = -(r.eval || 0) - (res.fizzled ? 50 : 0);
+      }
+      expS += (w.weight / deepTotalW) * s;
+      if (s < worstS) worstS = s;
+    }
+
+    const safetyWeight = e >= 1600 ? 0.2 : 0.1;
+    finalScored.push({
+      move: bm,
+      score: Math.round(expS * (1 - safetyWeight) + worstS * safetyWeight)
+    });
+  }
+
+  finalScored.sort((a, b) => b.score - a.score);
+  const chosen = selectBotMoveByElo(finalScored, e);
+  const toUci = (m) =>
+    m && m.from && m.to
+      ? FILES[m.from.c] + (8 - m.from.r) + FILES[m.to.c] + (8 - m.to.r) + (m.promotion || '')
+      : '';
+  return {
+    move: chosen ? chosen.move : finalScored[0].move,
+    evalCp: chosen ? chosen.score : finalScored[0].score,
+    depth: maxDepth,
+    nodes: totalNodes,
+    cands: finalScored.slice(0, 3).map((x) => ({ uci: toUci(x.move), score: x.score }))
   };
 }
 
@@ -315,54 +658,96 @@ function searchApexFogOfWar(instance, maskedState, botColor, elo, customBudgetMs
     const resolved = parseUciMoveForState(uci, maskedState);
     if (!resolved) continue;
     let avg = entry.total / entry.count;
-    // Slight preference for moves that appear strong across MORE sampled worlds + scouting dark squares
     avg += (entry.count - 1) * 35;
     if (resolved.to && !visSet.has(`${resolved.to.r},${resolved.to.c}`)) avg += 16;
-    scored.push({ move: resolved, score: avg });
+    scored.push({ move: resolved, uci, score: Math.round(avg) });
   }
 
   if (scored.length === 0) return null;
+  scored.sort((a, b) => b.score - a.score);
   const chosen = selectBotMoveByElo(scored, e);
   return {
     move: chosen ? chosen.move : scored[0].move,
-    evalCp: chosen ? Math.round(chosen.score) : 0,
+    evalCp: chosen ? chosen.score : scored[0].score,
     depth: maxDepth,
-    nodes: totalNodes
+    nodes: totalNodes,
+    cands: scored.slice(0, 3).map((x) => ({ uci: x.uci, score: x.score }))
   };
 }
 
 self.onmessage = async function (e) {
   const data = e && e.data ? e.data : {};
-  if (data.type !== 'search') return;
+  if (data.type !== 'search' && data.type !== 'analyze') return;
+
   try {
     const state = data.state;
     const variant = state?.variant || 'standard';
-    let result = null;
+    const isAnalyze = data.type === 'analyze';
+    const botColor = data.botColor || state?.turn || 'w';
+    const elo = isAnalyze ? 3200 : data.elo;
+    const budgetMs = data.timeBudgetMs || (isAnalyze ? 1200 : undefined);
+    const multiPv = isAnalyze ? Math.max(1, Math.min(3, Number(data.multiPv) || 3)) : 0;
 
-    // Route Cannibal, Secret Queen, Dice, Fog, and Standard fallback to our compiled Apex WASM Engine!
-    if (
-      variant === 'cannibal' ||
-      variant === 'secret' ||
-      variant === 'dice' ||
-      variant === 'fog' ||
-      variant === 'standard'
-    ) {
-      const inst = await ensureApexWasm();
-      if (inst) {
-        if (variant === 'fog') {
-          result = searchApexFogOfWar(inst, state, data.botColor, data.elo, data.timeBudgetMs);
-        } else {
-          result = searchApexDirectVariant(inst, state, data.botColor, data.elo, data.timeBudgetMs);
-        }
+    let result = null;
+    const inst = await ensureApexWasm();
+
+    if (inst && APEX_VARIANT_IDS[variant] !== undefined) {
+      if (variant === 'fog' && state.fogMasked) {
+        result = searchApexFogOfWar(inst, state, botColor, elo, budgetMs);
+      } else if (variant === 'premove' && state.premoveMasked) {
+        result = searchApexPremove(inst, state, botColor, elo, budgetMs);
+      } else if (variant === 'premove' && !isAnalyze) {
+        result = searchApexPremove(inst, state, botColor, elo, budgetMs);
+      } else {
+        // Direct compiled WASM search for Cannibal, Schrödinger, Secret Queen, Dice, Standard, and unmasked Fog/Premove Analysis!
+        if (isAnalyze) inst.exports.clear_hash();
+        result = searchApexDirectVariant(inst, state, botColor, elo, budgetMs, multiPv);
       }
     }
 
-    // Fallback (or Schrödinger / Premove specialized brains)
     if (!result || !result.move) {
-      result = findBestTier2BotMove(state, data.botColor, {
-        elo: data.elo,
-        timeBudgetMs: data.timeBudgetMs
+      result = findBestTier2BotMove(state, botColor, {
+        elo,
+        timeBudgetMs: budgetMs
       });
+    }
+
+    if (isAnalyze) {
+      const cands =
+        Array.isArray(result.cands) && result.cands.length > 0
+          ? result.cands
+          : result.move && result.move.from && result.move.to
+            ? [
+                {
+                  uci:
+                    FILES[result.move.from.c] +
+                    (8 - result.move.from.r) +
+                    FILES[result.move.to.c] +
+                    (8 - result.move.to.r) +
+                    (result.move.promotion || ''),
+                  score: result.evalCp || 0
+                }
+              ]
+            : [];
+      const lines = cands.map((c, idx) => ({
+        uci: c.uci,
+        score: c.score,
+        pv: idx === 0 && result.pv ? result.pv : c.uci,
+        move: parseUciMoveForState(c.uci, state)
+      }));
+      self.postMessage({
+        type: 'analysis',
+        reqId: data.reqId,
+        move: result.move || null,
+        evalCp: result.evalCp || 0,
+        depth: result.depth || 0,
+        seldepth: result.seldepth || 0,
+        nodes: result.nodes || 0,
+        nps: result.nps || 0,
+        pv: result.pv || '',
+        lines
+      });
+      return;
     }
 
     self.postMessage({

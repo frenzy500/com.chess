@@ -1,5 +1,5 @@
 pub struct ZobristKeys {
-    pub piece: [[[u64; 64]; 6]; 2],
+    pub piece: [[[u64; 64]; 10]; 2],
     pub side: u64,
     pub castling: [u64; 16],
     pub ep_file: [u64; 9],
@@ -16,11 +16,11 @@ const fn splitmix64(mut x: u64) -> (u64, u64) {
 
 const fn generate_keys() -> ZobristKeys {
     let mut seed: u64 = 0x51A2_F3C9_8E7D_4B61;
-    let mut piece = [[[0u64; 64]; 6]; 2];
+    let mut piece = [[[0u64; 64]; 10]; 2];
     let mut c = 0;
     while c < 2 {
         let mut p = 0;
-        while p < 6 {
+        while p < 10 {
             let mut s = 0;
             while s < 64 {
                 let (ns, val) = splitmix64(seed);

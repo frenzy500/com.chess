@@ -2,14 +2,15 @@
 // Indexed by White square (a1 = 0 .. h8 = 63). Black uses sq ^ 56.
 // Source methodology: Ronald Friederich's PeSTO Texel-tuned evaluation tables.
 
-pub const PHASE_INC: [i32; 6] = [0, 1, 1, 2, 4, 0];
+pub const PHASE_INC: [i32; 10] = [0, 1, 1, 2, 4, 0, 2, 3, 2, 2];
 pub const MAX_PHASE: i32 = 24;
 
 // Calibrated material values balanced for combined PeSTO PST + Mobility + Pawn/King HCE
-pub const MG_VALUE: [i32; 6] = [100, 328, 352, 495, 1010, 0];
-pub const EG_VALUE: [i32; 6] = [112, 302, 318, 535, 965, 0];
+// Indices 6..9 are Schrödinger Quantum pieces (QM=?, RQ=Q/R, BL=Q/B(L), BD=Q/B(D))
+pub const MG_VALUE: [i32; 10] = [100, 328, 352, 495, 1010, 0, 480, 680, 530, 530];
+pub const EG_VALUE: [i32; 10] = [112, 302, 318, 535, 965, 0, 460, 660, 510, 510];
 
-pub const SEE_VALUE: [i32; 7] = [100, 325, 340, 500, 975, 20000, 0];
+pub const SEE_VALUE: [i32; 11] = [100, 325, 340, 500, 975, 20000, 480, 680, 530, 530, 0];
 
 // Helper to flip rank-8-first human-readable table into a1=0..h8=63 bitboard order
 const fn from_top_down(t: [i32; 64]) -> [i32; 64] {
@@ -165,15 +166,21 @@ pub const EG_PST: [[i32; 64]; 6] = [
 ];
 
 // Combined [color][piece][sq] pre-baked (material + PST) for single-array lookup in make/unmake
-const fn build_psqt(is_eg: bool) -> [[[i32; 64]; 6]; 2] {
-    let mut out = [[[0i32; 64]; 6]; 2];
+const fn build_psqt(is_eg: bool) -> [[[i32; 64]; 10]; 2] {
+    let mut out = [[[0i32; 64]; 10]; 2];
     let mut p = 0;
-    while p < 6 {
+    while p < 10 {
         let base = if is_eg { EG_VALUE[p] } else { MG_VALUE[p] };
+        let pst_idx = match p {
+            0..=5 => p,
+            6 => 1, // QM -> knight-like centralization
+            7 => 3, // RQ -> rook-like
+            _ => 2, // BL / BD -> bishop-like
+        };
         let mut sq = 0;
         while sq < 64 {
-            let w_val = base + if is_eg { EG_PST[p][sq] } else { MG_PST[p][sq] };
-            let b_val = base + if is_eg { EG_PST[p][sq ^ 56] } else { MG_PST[p][sq ^ 56] };
+            let w_val = base + if is_eg { EG_PST[pst_idx][sq] } else { MG_PST[pst_idx][sq] };
+            let b_val = base + if is_eg { EG_PST[pst_idx][sq ^ 56] } else { MG_PST[pst_idx][sq ^ 56] };
             out[0][p][sq] = w_val;
             out[1][p][sq] = b_val;
             sq += 1;
@@ -183,5 +190,5 @@ const fn build_psqt(is_eg: bool) -> [[[i32; 64]; 6]; 2] {
     out
 }
 
-pub static PSQT_MG: [[[i32; 64]; 6]; 2] = build_psqt(false);
-pub static PSQT_EG: [[[i32; 64]; 6]; 2] = build_psqt(true);
+pub static PSQT_MG: [[[i32; 64]; 10]; 2] = build_psqt(false);
+pub static PSQT_EG: [[[i32; 64]; 10]; 2] = build_psqt(true);

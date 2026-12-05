@@ -9,7 +9,12 @@ pub const BISHOP: usize = 2;
 pub const ROOK: usize = 3;
 pub const QUEEN: usize = 4;
 pub const KING: usize = 5;
-pub const NONE_PIECE: u8 = 6;
+pub const QM: usize = 6;
+pub const RQ: usize = 7;
+pub const BL: usize = 8;
+pub const BD: usize = 9;
+pub const NUM_PIECES: usize = 10;
+pub const NONE_PIECE: u8 = 10;
 pub const NO_SQ: u8 = 64;
 
 pub const VARIANT_STANDARD: u8 = 0;
@@ -18,6 +23,7 @@ pub const VARIANT_SECRET_QUEEN: u8 = 2;
 pub const VARIANT_DICE: u8 = 3;
 pub const VARIANT_FOG: u8 = 4;
 pub const VARIANT_PREMOVE: u8 = 5;
+pub const VARIANT_SCHRODINGER: u8 = 6;
 
 pub const CASTLE_WK: u8 = 1;
 pub const CASTLE_WQ: u8 = 2;
@@ -165,7 +171,21 @@ pub const fn flip_sq(sq: usize) -> usize {
 
 #[inline(always)]
 pub const fn is_royal_capture_variant(variant: u8) -> bool {
-    variant == VARIANT_DICE || variant == VARIANT_FOG || variant == VARIANT_PREMOVE
+    variant == VARIANT_DICE
+        || variant == VARIANT_FOG
+        || variant == VARIANT_PREMOVE
+        || variant == VARIANT_SCHRODINGER
+}
+
+#[inline(always)]
+pub const fn piece_to_hist_idx(pt: usize) -> usize {
+    match pt {
+        0..=5 => pt,
+        QM => KNIGHT,
+        RQ => ROOK,
+        BL | BD => BISHOP,
+        _ => 0,
+    }
 }
 
 #[inline(always)]

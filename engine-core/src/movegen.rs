@@ -1,9 +1,21 @@
 use crate::attacks::*;
 use crate::board::Board;
+use crate::schrodinger::*;
 use crate::types::*;
 
 #[inline(always)]
-fn push_promo_moves(list: &mut MoveList, from: usize, to: usize, is_cap: bool, tactical_only: bool) {
+fn push_promo_moves(
+    list: &mut MoveList,
+    from: usize,
+    to: usize,
+    is_cap: bool,
+    tactical_only: bool,
+    is_schrodinger: bool,
+) {
+    if is_schrodinger {
+        list.push(Move::new(from, to, if is_cap { FLAG_PROMO_CAP_Q } else { FLAG_PROMO_Q }));
+        return;
+    }
     if is_cap {
         list.push(Move::new(from, to, FLAG_PROMO_CAP_Q));
         list.push(Move::new(from, to, FLAG_PROMO_CAP_N));
@@ -37,6 +49,12 @@ pub fn generate_pseudo_moves(
 
     // Capturable targets: enemy pieces + (in Cannibal) friendly non-King pieces!
     let cannibal = is_self_capture_variant(board.variant);
+    let is_sch = board.variant == VARIANT_SCHRODINGER;
+    let sch_an = if is_sch {
+        Some(analyze_side(&board.pieces[us], &board.sch[us]))
+    } else {
+        None
+    };
     let cap_targets = if cannibal {
         enemy_occ | (own_occ & !board.pieces[us][KING])
     } else {
@@ -85,7 +103,7 @@ pub fn generate_pseudo_moves(
             while bp != 0 {
                 let to = bp.trailing_zeros() as usize;
                 bp &= bp - 1;
-                push_promo_moves(list, to - 8, to, false, tactical_only);
+                push_promo_moves(list, to - 8, to, false, tactical_only, is_sch);
             }
 
             // Pawn captures (non-promo)
@@ -110,14 +128,14 @@ pub fn generate_pseudo_moves(
             while bpl != 0 {
                 let to = bpl.trailing_zeros() as usize;
                 bpl &= bpl - 1;
-                push_promo_moves(list, to - 7, to, true, tactical_only);
+                push_promo_moves(list, to - 7, to, true, tactical_only, is_sch);
             }
             let pcap_r = ((promo_pawns & NOT_FILE_H) << 9) & cap_targets;
             let mut bpr = pcap_r;
             while bpr != 0 {
                 let to = bpr.trailing_zeros() as usize;
                 bpr &= bpr - 1;
-                push_promo_moves(list, to - 9, to, true, tactical_only);
+                push_promo_moves(list, to - 9, to, true, tactical_only, is_sch);
             }
 
             // En Passant (only captures enemy pawn on rank 5 -> ep_sq on rank 6)
@@ -159,7 +177,7 @@ pub fn generate_pseudo_moves(
             while bp != 0 {
                 let to = bp.trailing_zeros() as usize;
                 bp &= bp - 1;
-                push_promo_moves(list, to + 8, to, false, tactical_only);
+                push_promo_moves(list, to + 8, to, false, tactical_only, is_sch);
             }
 
             let cap_l = ((non_promo_pawns & NOT_FILE_H) >> 7) & cap_targets;
@@ -182,14 +200,14 @@ pub fn generate_pseudo_moves(
             while bpl != 0 {
                 let to = bpl.trailing_zeros() as usize;
                 bpl &= bpl - 1;
-                push_promo_moves(list, to + 7, to, true, tactical_only);
+                push_promo_moves(list, to + 7, to, true, tactical_only, is_sch);
             }
             let pcap_r = ((promo_pawns & NOT_FILE_A) >> 9) & cap_targets;
             let mut bpr = pcap_r;
             while bpr != 0 {
                 let to = bpr.trailing_zeros() as usize;
                 bpr &= bpr - 1;
-                push_promo_moves(list, to + 9, to, true, tactical_only);
+                push_promo_moves(list, to + 9, to, true, tactical_only, is_sch);
             }
 
             if board.ep_sq < 64 {
@@ -370,9 +388,20 @@ pub fn generate_pseudo_moves(
         // Castling
         if !tactical_only && dice_can_castle {
             let ignore_check = is_royal_capture_variant(board.variant);
+            let corner_ok = |corner_sq: usize| -> bool {
+                if (board.pieces[us][ROOK] & (1u64 << corner_sq)) != 0 {
+                    return true;
+                }
+                if is_sch && (board.pieces[us][QM] & (1u64 << corner_sq)) != 0 {
+                    if let Some(ref an) = sch_an {
+                        return an.feasible && (valid_roles_for_sq(an, QM, corner_sq) & ROLE_R) != 0;
+                    }
+                }
+                false
+            };
             if us == WHITE && from == 4 {
                 if (board.castling & CASTLE_WK) != 0
-                    && (board.pieces[WHITE][ROOK] & (1u64 << 7)) != 0
+                    && corner_ok(7)
                     && (all_occ & ((1u64 << 5) | (1u64 << 6))) == 0
                     && (ignore_check
                         || (!board.is_sq_attacked_by(4, BLACK)
@@ -382,7 +411,7 @@ pub fn generate_pseudo_moves(
                     list.push(Move::new(4, 6, FLAG_CASTLE_K));
                 }
                 if (board.castling & CASTLE_WQ) != 0
-                    && (board.pieces[WHITE][ROOK] & (1u64 << 0)) != 0
+                    && corner_ok(0)
                     && (all_occ & ((1u64 << 1) | (1u64 << 2) | (1u64 << 3))) == 0
                     && (ignore_check
                         || (!board.is_sq_attacked_by(4, BLACK)
@@ -393,7 +422,7 @@ pub fn generate_pseudo_moves(
                 }
             } else if us == BLACK && from == 60 {
                 if (board.castling & CASTLE_BK) != 0
-                    && (board.pieces[BLACK][ROOK] & (1u64 << 63)) != 0
+                    && corner_ok(63)
                     && (all_occ & ((1u64 << 61) | (1u64 << 62))) == 0
                     && (ignore_check
                         || (!board.is_sq_attacked_by(60, WHITE)
@@ -403,7 +432,7 @@ pub fn generate_pseudo_moves(
                     list.push(Move::new(60, 62, FLAG_CASTLE_K));
                 }
                 if (board.castling & CASTLE_BQ) != 0
-                    && (board.pieces[BLACK][ROOK] & (1u64 << 56)) != 0
+                    && corner_ok(56)
                     && (all_occ & ((1u64 << 57) | (1u64 << 58) | (1u64 << 59))) == 0
                     && (ignore_check
                         || (!board.is_sq_attacked_by(60, WHITE)
@@ -411,6 +440,108 @@ pub fn generate_pseudo_moves(
                             && !board.is_sq_attacked_by(58, WHITE)))
                 {
                     list.push(Move::new(60, 58, FLAG_CASTLE_Q));
+                }
+            }
+        }
+    }
+
+    // 6b. SCHRÖDINGER QUANTUM PIECES (QM=?, RQ=Q/R, BL=Q/B(L), BD=Q/B(D))
+    if let Some(ref an) = sch_an {
+        if an.feasible {
+            // QM (?)
+            let mut qm_bb = board.pieces[us][QM];
+            while qm_bb != 0 {
+                let from = qm_bb.trailing_zeros() as usize;
+                qm_bb &= qm_bb - 1;
+                let roles = valid_roles_for_sq(an, QM, from);
+                let mut att = 0u64;
+                if (roles & ROLE_N) != 0 {
+                    att |= knight_attacks(from);
+                }
+                if (roles & (ROLE_R | ROLE_Q)) != 0 {
+                    att |= rook_attacks(from, all_occ);
+                }
+                let brole = if is_light_sq(from) { ROLE_BL } else { ROLE_BD };
+                if (roles & (brole | ROLE_Q)) != 0 {
+                    att |= bishop_attacks(from, all_occ);
+                }
+                att &= move_targets;
+                let mut caps = att & cap_targets;
+                while caps != 0 {
+                    let to = caps.trailing_zeros() as usize;
+                    caps &= caps - 1;
+                    list.push(Move::new(from, to, FLAG_CAPTURE));
+                }
+                if !tactical_only {
+                    let mut quiets = att & empty;
+                    while quiets != 0 {
+                        let to = quiets.trailing_zeros() as usize;
+                        quiets &= quiets - 1;
+                        list.push(Move::new(from, to, FLAG_QUIET));
+                    }
+                }
+            }
+
+            // RQ (Q/R)
+            let mut rq_bb = board.pieces[us][RQ];
+            while rq_bb != 0 {
+                let from = rq_bb.trailing_zeros() as usize;
+                rq_bb &= rq_bb - 1;
+                let mut att = 0u64;
+                if (an.roles_rq & (ROLE_R | ROLE_Q)) != 0 {
+                    att |= rook_attacks(from, all_occ);
+                }
+                if (an.roles_rq & ROLE_Q) != 0 {
+                    att |= bishop_attacks(from, all_occ);
+                }
+                att &= move_targets;
+                let mut caps = att & cap_targets;
+                while caps != 0 {
+                    let to = caps.trailing_zeros() as usize;
+                    caps &= caps - 1;
+                    list.push(Move::new(from, to, FLAG_CAPTURE));
+                }
+                if !tactical_only {
+                    let mut quiets = att & empty;
+                    while quiets != 0 {
+                        let to = quiets.trailing_zeros() as usize;
+                        quiets &= quiets - 1;
+                        list.push(Move::new(from, to, FLAG_QUIET));
+                    }
+                }
+            }
+
+            // BL (Q/B Light) & BD (Q/B Dark)
+            for (pt, roles, brole) in [
+                (BL, an.roles_bl, ROLE_BL),
+                (BD, an.roles_bd, ROLE_BD),
+            ] {
+                let mut bb = board.pieces[us][pt];
+                while bb != 0 {
+                    let from = bb.trailing_zeros() as usize;
+                    bb &= bb - 1;
+                    let mut att = 0u64;
+                    if (roles & (brole | ROLE_Q)) != 0 {
+                        att |= bishop_attacks(from, all_occ);
+                    }
+                    if (roles & ROLE_Q) != 0 {
+                        att |= rook_attacks(from, all_occ);
+                    }
+                    att &= move_targets;
+                    let mut caps = att & cap_targets;
+                    while caps != 0 {
+                        let to = caps.trailing_zeros() as usize;
+                        caps &= caps - 1;
+                        list.push(Move::new(from, to, FLAG_CAPTURE));
+                    }
+                    if !tactical_only {
+                        let mut quiets = att & empty;
+                        while quiets != 0 {
+                            let to = quiets.trailing_zeros() as usize;
+                            quiets &= quiets - 1;
+                            list.push(Move::new(from, to, FLAG_QUIET));
+                        }
+                    }
                 }
             }
         }
@@ -444,7 +575,7 @@ pub fn generate_pseudo_moves(
             while bp != 0 {
                 let to = bp.trailing_zeros() as usize;
                 bp &= bp - 1;
-                push_promo_moves(list, to - 8, to, false, tactical_only);
+                push_promo_moves(list, to - 8, to, false, tactical_only, false);
             }
             let mut bl = ((non_p & NOT_FILE_A) << 7) & opp_cap_targets;
             while bl != 0 {
@@ -462,13 +593,13 @@ pub fn generate_pseudo_moves(
             while bpl != 0 {
                 let to = bpl.trailing_zeros() as usize;
                 bpl &= bpl - 1;
-                push_promo_moves(list, to - 7, to, true, tactical_only);
+                push_promo_moves(list, to - 7, to, true, tactical_only, false);
             }
             let mut bpr = ((pr_p & NOT_FILE_H) << 9) & opp_cap_targets;
             while bpr != 0 {
                 let to = bpr.trailing_zeros() as usize;
                 bpr &= bpr - 1;
-                push_promo_moves(list, to - 9, to, true, tactical_only);
+                push_promo_moves(list, to - 9, to, true, tactical_only, false);
             }
         } else {
             let non_p = op & !RANK_2;
@@ -492,7 +623,7 @@ pub fn generate_pseudo_moves(
             while bp != 0 {
                 let to = bp.trailing_zeros() as usize;
                 bp &= bp - 1;
-                push_promo_moves(list, to + 8, to, false, tactical_only);
+                push_promo_moves(list, to + 8, to, false, tactical_only, false);
             }
             let mut bl = ((non_p & NOT_FILE_H) >> 7) & opp_cap_targets;
             while bl != 0 {
@@ -510,13 +641,13 @@ pub fn generate_pseudo_moves(
             while bpl != 0 {
                 let to = bpl.trailing_zeros() as usize;
                 bpl &= bpl - 1;
-                push_promo_moves(list, to + 7, to, true, tactical_only);
+                push_promo_moves(list, to + 7, to, true, tactical_only, false);
             }
             let mut bpr = ((pr_p & NOT_FILE_A) >> 9) & opp_cap_targets;
             while bpr != 0 {
                 let to = bpr.trailing_zeros() as usize;
                 bpr &= bpr - 1;
-                push_promo_moves(list, to + 9, to, true, tactical_only);
+                push_promo_moves(list, to + 9, to, true, tactical_only, false);
             }
         }
         // Opponent N, B, R, Q, K

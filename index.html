@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="css/sidebar.css?v=20261205a">
   <link rel="stylesheet" href="css/chat.css?v=20261205a">
   <link rel="stylesheet" href="css/editor.css?v=20261205a">
+  <link rel="stylesheet" href="css/analysis.css?v=20261205a">
   <link rel="stylesheet" href="css/responsive.css?v=20261205a">
 </head>
 <body>
@@ -145,6 +146,13 @@
 
       <div class="board-stage" id="board-stage">
         <div class="board-shell" id="board-shell">
+          <!-- Live Engine Evaluation Bar (Shown in Analysis Mode) -->
+          <div class="eval-bar-wrap hidden" id="eval-bar-wrap" aria-label="Position evaluation">
+            <div class="eval-bar-white" id="eval-bar-white"></div>
+            <span class="eval-bar-score eval-bar-score-top" id="eval-bar-score-top"></span>
+            <span class="eval-bar-score eval-bar-score-bottom" id="eval-bar-score-bottom">0.0</span>
+          </div>
+
           <div class="board" id="board" role="grid" aria-label="Chessboard"></div>
 
           <!-- SVG Overlay for Right-Click Tactical Arrows -->
@@ -413,6 +421,14 @@
             <button type="button" class="btn btn-bot-launch btn-block btn-lg-touch" id="open-bot-setup-btn">
               <svg width="16" height="16" aria-hidden="true"><use href="#icon-bot"></use></svg>
               <span>Play vs Bot</span>
+            </button>
+          </div>
+          <div class="idle-analysis-row">
+            <button type="button" class="btn-analysis-tool" id="open-analysis-btn" title="Live multi-variant engine analysis">
+              <span>Analyze Board</span>
+            </button>
+            <button type="button" class="btn-analysis-tool" id="open-pgn-import-btn" title="Paste any PGN or FEN to analyze">
+              <span>Paste PGN / FEN</span>
             </button>
           </div>
           <div class="divider"><span>or join friend's code</span></div>
@@ -947,11 +963,43 @@
         </button>
       </div>
 
+      <!-- Live Multi-Variant Analysis Panel & Game Review -->
+      <section class="analysis-panel hidden" id="analysis-panel" aria-label="Engine Analysis">
+        <div class="analysis-head">
+          <div class="analysis-head-left">
+            <span class="analysis-score-pill" id="analysis-score-pill">0.0</span>
+            <span class="analysis-engine-badge" id="analysis-engine-badge">Stockfish 19</span>
+            <span class="analysis-depth-badge" id="analysis-depth-badge">d0</span>
+          </div>
+          <div class="analysis-head-right">
+            <label class="analysis-arrow-label" title="Show engine best-move arrows">
+              <input type="checkbox" id="analysis-arrows-toggle" checked>
+              <span>Arrows</span>
+            </label>
+            <button type="button" class="analysis-close-btn" id="analysis-close-btn" title="Close Analysis Mode" aria-label="Close Analysis">&times;</button>
+          </div>
+        </div>
+        <div class="analysis-lines" id="analysis-lines"></div>
+        <div class="analysis-accuracy-row hidden" id="analysis-accuracy-row">
+          <div class="acc-box white"><span>White Acc</span><strong id="analysis-white-acc">--</strong></div>
+          <div class="acc-box black"><span>Black Acc</span><strong id="analysis-black-acc">--</strong></div>
+        </div>
+        <div class="analysis-graph hidden" id="analysis-graph" title="Click graph to jump to move"></div>
+        <div class="analysis-actions-row">
+          <button type="button" class="btn btn-primary btn-sm" id="analysis-review-btn">Run Game Review</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="analysis-import-btn" title="Paste PGN or FEN">Paste PGN/FEN</button>
+        </div>
+      </section>
+
       <!-- Algebraic Move History + Replay Navigation -->
       <div class="moves-section hidden" id="moves-section">
         <div class="moves-header">
           <span>Moves</span>
-          <button type="button" class="pgn-btn" id="copy-pgn-btn" title="Copy moves as PGN">Copy PGN</button>
+          <div class="moves-header-actions">
+            <button type="button" class="pgn-btn" id="analysis-toggle-btn" title="Toggle live engine analysis">Analyze</button>
+            <button type="button" class="pgn-btn" id="moves-import-btn" title="Paste PGN or FEN to analyze">Import</button>
+            <button type="button" class="pgn-btn" id="copy-pgn-btn" title="Copy moves as PGN">Copy PGN</button>
+          </div>
         </div>
         <div class="move-list" id="move-list" aria-live="polite"></div>
         <div class="replay-bar" aria-label="Move history navigation">
@@ -1065,6 +1113,41 @@
     </div>
   </div>
 
+  <!-- Paste PGN / FEN Analysis Import Modal -->
+  <div class="confirm-backdrop hidden" id="pgn-import-backdrop" role="dialog" aria-modal="true" aria-labelledby="pgn-import-title">
+    <div class="confirm-modal pgn-import-modal" id="pgn-import-modal">
+      <div class="confirm-modal-head">
+        <h2 class="confirm-modal-title" id="pgn-import-title">Import PGN or FEN to Analyze</h2>
+      </div>
+      <div class="pgn-import-row">
+        <label for="pgn-import-variant">Variant (auto-detects [Variant] header &amp; Cannibal/Crazyhouse)</label>
+        <select id="pgn-import-variant" class="pgn-variant-select">
+          <option value="auto">Auto-Detect</option>
+          <option value="standard">Standard</option>
+          <option value="cannibal">Cannibal Chess</option>
+          <option value="crazyhouse">Crazyhouse</option>
+          <option value="fog">Fog of War</option>
+          <option value="secret">Secret Queen</option>
+          <option value="dice">Dice Chess</option>
+          <option value="schrodinger">Schr&ouml;dinger's Chess</option>
+          <option value="premove">Premove Chess</option>
+        </select>
+      </div>
+      <textarea
+        id="pgn-import-text"
+        class="pgn-import-textarea"
+        placeholder="Paste a PGN game (e.g. [Variant &quot;Cannibal Chess&quot;] 1. e4 Nf6 ...) or any FEN position..."
+        spellcheck="false"
+      ></textarea>
+      <div class="pgn-import-error hidden" id="pgn-import-error" role="alert"></div>
+      <div class="confirm-modal-actions">
+        <button type="button" class="btn btn-secondary" id="pgn-copy-fen-btn" title="Copy current board FEN">Copy Current FEN</button>
+        <button type="button" class="btn btn-secondary" id="pgn-import-cancel-btn">Cancel</button>
+        <button type="button" class="btn btn-primary" id="pgn-import-load-btn">Load &amp; Analyze</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Variant Rule Info Floating Tooltip (outside sidebar so never clipped) -->
   <div class="variant-tooltip hidden" id="variant-tooltip" role="tooltip"></div>
 
@@ -1081,6 +1164,7 @@
   <script src="js/premove-chess.js?v=20261205a"></script>
   <script src="js/engine.js?v=20261205a"></script>
   <script src="js/bot-search.js?v=20261205a"></script>
+  <script src="js/pgn-import.js?v=20261205a"></script>
   <script src="js/audio.js?v=20261205a"></script>
   <script src="js/pieces.js?v=20261205a"></script>
   <script src="js/state.js?v=20261205a"></script>
@@ -1095,6 +1179,7 @@
   <script src="js/ui-chat.js?v=20261205a"></script>
   <script src="js/ui-panels.js?v=20261205a"></script>
   <script src="js/bot-controller.js?v=20261205a"></script>
+  <script src="js/analysis-controller.js?v=20261205a"></script>
   <script src="js/main.js?v=20261205a"></script>
 </body>
 </html>

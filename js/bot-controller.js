@@ -32,6 +32,10 @@ function stopActiveBotSearch() {
 
 function stopBotMatch() {
   stopActiveBotSearch();
+  if (typeof setAnalysisModeEnabled === 'function' && typeof analysisState !== 'undefined' && analysisState.enabled) {
+    setAnalysisModeEnabled(false);
+  }
+  if (typeof clearGameReviewData === 'function') clearGameReviewData();
   botRuntime.active = false;
   botRuntime.lastDepth = 0;
 }
@@ -105,6 +109,10 @@ function startBotMatch(isRematch = false) {
   }
   net.myName = savedName;
   stopActiveBotSearch();
+  if (typeof setAnalysisModeEnabled === 'function' && typeof analysisState !== 'undefined' && analysisState.enabled) {
+    setAnalysisModeEnabled(false);
+  }
+  if (typeof clearGameReviewData === 'function') clearGameReviewData();
 
   const matchVariant = isRematch
     ? gameState.variant || botConfig.variant || 'standard'
@@ -167,6 +175,10 @@ function startBotMatch(isRematch = false) {
 function handleBotResign() {
   if (net.mode !== 'bot' || gameState.status !== 'playing') return;
   stopActiveBotSearch();
+  if (typeof setAnalysisModeEnabled === 'function' && typeof analysisState !== 'undefined' && analysisState.enabled) {
+    setAnalysisModeEnabled(false);
+  }
+  if (typeof clearGameReviewData === 'function') clearGameReviewData();
   gameState.status = 'resigned';
   gameState.winner = botRuntime.botColor;
   reconcileInteractionAfterTurnChange();

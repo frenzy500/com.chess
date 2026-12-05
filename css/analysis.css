@@ -1,0 +1,425 @@
+/* Live Evaluation Bar, Analysis Engine Panel, Game Review & PGN/FEN Import Modal */
+
+.board-shell {
+  position: relative;
+}
+
+/* Vertical Evaluation Bar docked snugly to the left of the board on desktop */
+.eval-bar-wrap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -30px;
+  width: 22px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #232220;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.eval-bar-wrap.flipped {
+  justify-content: flex-start;
+}
+
+.eval-bar-white {
+  width: 100%;
+  height: 50%;
+  background: linear-gradient(180deg, #f5f5ef 0%, #e5e5dc 100%);
+  transition: height 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.eval-bar-score {
+  position: absolute;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  padding: 4px 1px;
+  user-select: none;
+}
+
+.eval-bar-score-top {
+  top: 2px;
+  color: #f0efe8;
+}
+
+.eval-bar-wrap.flipped .eval-bar-score-top {
+  color: #201f1d;
+}
+
+.eval-bar-score-bottom {
+  bottom: 2px;
+  color: #201f1d;
+}
+
+.eval-bar-wrap.flipped .eval-bar-score-bottom {
+  color: #f0efe8;
+}
+
+/* Idle Analysis & Import Quick Row */
+.idle-analysis-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.btn-analysis-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  border-radius: 7px;
+  background: rgba(129, 182, 76, 0.12);
+  border: 1px solid rgba(129, 182, 76, 0.34);
+  color: #d6efc0;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+
+.btn-analysis-tool:hover {
+  background: rgba(129, 182, 76, 0.22);
+  border-color: rgba(129, 182, 76, 0.58);
+}
+
+.btn-analysis-tool.active {
+  background: var(--accent-green);
+  border-color: var(--accent-green);
+  color: #fff;
+}
+
+/* Moves Header Tool Cluster */
+.moves-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pgn-btn.active {
+  background: var(--accent-green);
+  border-color: var(--accent-green);
+  color: #fff;
+}
+
+/* Sidebar Live Analysis Engine Panel */
+.analysis-panel {
+  background: #23221f;
+  border: 1px solid rgba(129, 182, 76, 0.32);
+  border-radius: 9px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.analysis-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.analysis-head-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.analysis-score-pill {
+  font-size: 12px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: #f0efe8;
+  color: #1c1b19;
+  font-variant-numeric: tabular-nums;
+}
+
+.analysis-score-pill.is-black-adv {
+  background: #161513;
+  color: #f0efe8;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.analysis-engine-badge {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #cde8b4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.analysis-depth-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.analysis-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.analysis-arrow-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.analysis-close-btn {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--text-muted);
+  border-radius: 5px;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.analysis-close-btn:hover {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.analysis-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.analysis-line-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  text-align: left;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  color: var(--text-main);
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.analysis-line-row:hover {
+  background: rgba(129, 182, 76, 0.14);
+}
+
+.analysis-line-score {
+  font-size: 11px;
+  font-weight: 800;
+  min-width: 40px;
+  text-align: center;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: rgba(240, 239, 232, 0.92);
+  color: #1c1b19;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.analysis-line-score.is-neg {
+  background: #171614;
+  color: #f0efe8;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.analysis-line-pv {
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: #e4e2dc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.analysis-line-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 4px 2px;
+}
+
+.analysis-actions-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+}
+
+.analysis-accuracy-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.acc-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.acc-box.white {
+  background: rgba(245, 245, 240, 0.1);
+  color: #f4f3ec;
+}
+
+.acc-box.black {
+  background: rgba(0, 0, 0, 0.32);
+  color: #d7d5ce;
+}
+
+.analysis-graph {
+  width: 100%;
+  height: 54px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+}
+
+.eval-graph-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Move Review Quality Tag inside Move List */
+.move-review-tag {
+  display: inline-block;
+  margin-left: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 0 4px;
+  border-radius: 3px;
+  vertical-align: middle;
+}
+
+.move-review-tag.tag-best { background: rgba(129, 182, 76, 0.25); color: #9ee35f; }
+.move-review-tag.tag-excellent { background: rgba(150, 188, 75, 0.2); color: #b5e066; }
+.move-review-tag.tag-good { background: rgba(134, 166, 102, 0.18); color: #9fc480; }
+.move-review-tag.tag-inaccuracy { background: rgba(240, 193, 92, 0.24); color: #f6cd6c; }
+.move-review-tag.tag-mistake { background: rgba(229, 143, 42, 0.26); color: #f7a645; }
+.move-review-tag.tag-blunder { background: rgba(202, 52, 49, 0.3); color: #ff6b66; }
+
+/* Paste PGN / FEN Modal */
+.pgn-import-modal {
+  width: min(520px, calc(100vw - 28px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pgn-import-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.pgn-variant-select {
+  background: #1d1c19;
+  color: var(--text-main);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 6px;
+  padding: 5px 9px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.pgn-import-textarea {
+  width: 100%;
+  min-height: 150px;
+  resize: vertical;
+  background: #1a1917;
+  color: #ebe9e1;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  padding: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.pgn-import-textarea:focus {
+  outline: none;
+  border-color: var(--accent-green);
+}
+
+.pgn-import-error {
+  font-size: 12px;
+  font-weight: 600;
+  color: #ff807c;
+  background: rgba(202, 52, 49, 0.15);
+  border: 1px solid rgba(202, 52, 49, 0.35);
+  border-radius: 6px;
+  padding: 6px 9px;
+}
+
+/* Mobile Eval Bar falls back to a sleek horizontal strip cleanly above the board */
+@media (max-width: 900px) {
+  .eval-bar-wrap {
+    position: relative;
+    left: auto;
+    top: auto;
+    bottom: auto;
+    width: 100%;
+    height: 16px;
+    flex-direction: row;
+    justify-content: flex-start;
+    margin-bottom: 2px;
+  }
+
+  .eval-bar-wrap.flipped {
+    justify-content: flex-end;
+  }
+
+  .eval-bar-white {
+    height: 100% !important;
+    width: var(--eval-pct, 50%);
+    transition: width 260ms ease;
+  }
+
+  .eval-bar-score {
+    top: 2px;
+    bottom: auto;
+    left: 6px;
+    right: auto;
+    text-align: left;
+  }
+
+  .eval-bar-score-top {
+    left: auto;
+    right: 6px;
+    text-align: right;
+  }
+}

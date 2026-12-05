@@ -1,6 +1,7 @@
 use crate::attacks::*;
 use crate::board::Board;
 use crate::pst::*;
+use crate::schrodinger::analyze_side;
 use crate::types::*;
 
 const PAWN_TT_SIZE: usize = 16384;
@@ -183,7 +184,11 @@ pub fn evaluate_lazy(board: &Board, pawn_tt: &mut PawnTable, alpha: i32, beta: i
         | board.pieces[BLACK][ROOK]
         | board.pieces[WHITE][QUEEN]
         | board.pieces[BLACK][QUEEN];
-    if all_pawns == 0 && all_majors == 0 && board.variant != VARIANT_SECRET_QUEEN {
+    if all_pawns == 0
+        && all_majors == 0
+        && board.variant != VARIANT_SECRET_QUEEN
+        && board.variant != VARIANT_SCHRODINGER
+    {
         let w_minors = (board.pieces[WHITE][KNIGHT] | board.pieces[WHITE][BISHOP]).count_ones();
         let b_minors = (board.pieces[BLACK][KNIGHT] | board.pieces[BLACK][BISHOP]).count_ones();
         if w_minors <= 1 && b_minors <= 1 {
@@ -564,7 +569,16 @@ pub fn evaluate_lazy(board: &Board, pawn_tt: &mut PawnTable, alpha: i32, beta: i
         }
     }
 
-    // 6. Royal-capture variants
+    // 6. Royal-capture variants & Schrödinger Quantum Pool Evaluation
+    if board.variant == VARIANT_SCHRODINGER {
+        let wa = analyze_side(&board.pieces[WHITE], &board.sch[WHITE]);
+        let ba = analyze_side(&board.pieces[BLACK], &board.sch[BLACK]);
+        let q_bonus = (if wa.can_qm_take_q { 210 } else { 0 }) - (if ba.can_qm_take_q { 210 } else { 0 });
+        let r_bonus = (if wa.can_qm_take_r { 45 } else { 0 }) - (if ba.can_qm_take_r { 45 } else { 0 });
+        mg += q_bonus + r_bonus;
+        eg += q_bonus + r_bonus;
+    }
+
     if is_royal_capture_variant(board.variant) {
         if board.is_sq_attacked_by(ksq[BLACK], WHITE) {
             let bonus = if us == WHITE { 6000 } else { 180 };

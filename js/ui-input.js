@@ -543,7 +543,47 @@ function createSvgEl(tag, attrs) {
   return el;
 }
 
-function buildArrowElement(arrow, opacity = 0.82) {
+function buildDropHintElement(arrow, opacity = 0.86, rgb = '62, 207, 118') {
+  const toCol = boardFlipped ? 7 - arrow.to.c : arrow.to.c;
+  const toRow = boardFlipped ? 7 - arrow.to.r : arrow.to.r;
+  const cx = toCol * 100 + 50;
+  const cy = toRow * 100 + 50;
+  const g = createSvgEl('g', {});
+
+  g.appendChild(
+    createSvgEl('circle', {
+      cx,
+      cy,
+      r: 38,
+      fill: `rgba(${rgb}, ${(opacity * 0.28).toFixed(2)})`,
+      stroke: `rgba(${rgb}, ${opacity})`,
+      'stroke-width': 8
+    })
+  );
+  const label = createSvgEl('text', {
+    x: cx,
+    y: cy + 12,
+    'text-anchor': 'middle',
+    fill: '#ffffff',
+    stroke: 'rgba(0,0,0,0.65)',
+    'stroke-width': 3,
+    'paint-order': 'stroke',
+    'font-size': 34,
+    'font-weight': 800,
+    'font-family': 'system-ui, sans-serif'
+  });
+  label.textContent = String(arrow.dropType || 'P').toUpperCase() + '@';
+  g.appendChild(label);
+  return g;
+}
+
+function buildArrowElement(arrow, opacity = 0.82, rgb = '248, 170, 35') {
+  if (arrow && arrow.isDrop && arrow.to) {
+    return buildDropHintElement(arrow, opacity, rgb);
+  }
+  if (!arrow || !arrow.from || !arrow.to) {
+    return createSvgEl('g', {});
+  }
   const fromCol = boardFlipped ? 7 - arrow.from.c : arrow.from.c;
   const fromRow = boardFlipped ? 7 - arrow.from.r : arrow.from.r;
   const toCol = boardFlipped ? 7 - arrow.to.c : arrow.to.c;
@@ -560,7 +600,7 @@ function buildArrowElement(arrow, opacity = 0.82) {
     (Math.abs(dCol) === 1 && Math.abs(dRow) === 2) ||
     (Math.abs(dCol) === 2 && Math.abs(dRow) === 1);
 
-  const color = `rgba(248, 170, 35, ${opacity})`;
+  const color = `rgba(${rgb}, ${opacity})`;
   const g = createSvgEl('g', {});
 
   if (isKnightL) {
@@ -632,6 +672,20 @@ function buildArrowElement(arrow, opacity = 0.82) {
 function renderArrowsOverlay() {
   if (!dom.boardArrows) return;
   dom.boardArrows.replaceChildren();
+
+  // Engine best-move arrows (Analysis Mode OR silent secret "lol" assist mode)
+  if (typeof analysisState !== 'undefined') {
+    if (analysisState.enabled && analysisState.showArrows && net.mode !== 'editor') {
+      if (analysisState.secondArrow) {
+        dom.boardArrows.appendChild(buildArrowElement(analysisState.secondArrow, 0.52, '86, 178, 240'));
+      }
+      if (analysisState.bestArrow) {
+        dom.boardArrows.appendChild(buildArrowElement(analysisState.bestArrow, 0.86, '62, 207, 118'));
+      }
+    } else if (typeof isSecretAssistActive === 'function' && isSecretAssistActive() && analysisState.secretArrow) {
+      dom.boardArrows.appendChild(buildArrowElement(analysisState.secretArrow, 0.82, '62, 207, 118'));
+    }
+  }
 
   for (const arrow of drawnArrows) {
     dom.boardArrows.appendChild(buildArrowElement(arrow, 0.82));

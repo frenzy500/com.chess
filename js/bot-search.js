@@ -37,7 +37,7 @@ function getBotEngineName(variant, elo) {
   if (v === 'standard') return e >= 3100 ? 'Stockfish 19' : 'Stockfish 19';
   if (v === 'crazyhouse') return 'Stockfish ZH';
   if (v === 'premove') return 'Apex Premove';
-  if (v === 'schrodinger') return 'Quantum AI';
+  if (v === 'schrodinger') return 'Apex Quantum';
   if (v === 'dice') return 'Apex Dice';
   if (v === 'secret') return 'Apex Secret';
   if (v === 'fog') return 'Apex Fog';

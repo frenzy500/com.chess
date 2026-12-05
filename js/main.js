@@ -225,6 +225,39 @@ function cacheDom() {
   dom.premoveHandoffBtn = document.getElementById('premove-handoff-btn');
 
   dom.openBotSetupBtn = document.getElementById('open-bot-setup-btn');
+  dom.openAnalysisBtn = document.getElementById('open-analysis-btn');
+  dom.openPgnImportBtn = document.getElementById('open-pgn-import-btn');
+
+  dom.evalBarWrap = document.getElementById('eval-bar-wrap');
+  dom.evalBarWhite = document.getElementById('eval-bar-white');
+  dom.evalBarScoreTop = document.getElementById('eval-bar-score-top');
+  dom.evalBarScoreBottom = document.getElementById('eval-bar-score-bottom');
+
+  dom.analysisPanel = document.getElementById('analysis-panel');
+  dom.analysisScorePill = document.getElementById('analysis-score-pill');
+  dom.analysisEngineBadge = document.getElementById('analysis-engine-badge');
+  dom.analysisDepthBadge = document.getElementById('analysis-depth-badge');
+  dom.analysisArrowsToggle = document.getElementById('analysis-arrows-toggle');
+  dom.analysisCloseBtn = document.getElementById('analysis-close-btn');
+  dom.analysisLines = document.getElementById('analysis-lines');
+  dom.analysisAccuracyRow = document.getElementById('analysis-accuracy-row');
+  dom.analysisWhiteAcc = document.getElementById('analysis-white-acc');
+  dom.analysisBlackAcc = document.getElementById('analysis-black-acc');
+  dom.analysisGraph = document.getElementById('analysis-graph');
+  dom.analysisReviewBtn = document.getElementById('analysis-review-btn');
+  dom.analysisImportBtn = document.getElementById('analysis-import-btn');
+  dom.analysisToggleBtn = document.getElementById('analysis-toggle-btn');
+  dom.movesImportBtn = document.getElementById('moves-import-btn');
+
+  dom.pgnImportBackdrop = document.getElementById('pgn-import-backdrop');
+  dom.pgnImportModal = document.getElementById('pgn-import-modal');
+  dom.pgnImportVariant = document.getElementById('pgn-import-variant');
+  dom.pgnImportText = document.getElementById('pgn-import-text');
+  dom.pgnImportError = document.getElementById('pgn-import-error');
+  dom.pgnCopyFenBtn = document.getElementById('pgn-copy-fen-btn');
+  dom.pgnImportCancelBtn = document.getElementById('pgn-import-cancel-btn');
+  dom.pgnImportLoadBtn = document.getElementById('pgn-import-load-btn');
+
   dom.gameBotSetup = document.getElementById('game-bot-setup');
   dom.botSetupBackBtn = document.getElementById('bot-setup-back-btn');
   dom.botVariantGrid = document.getElementById('bot-variant-grid');
@@ -1099,6 +1132,75 @@ function initUI() {
       if (e.target === dom.leaveConfirmBackdrop) closeLeaveConfirmModal();
     });
   }
+
+  // Analysis Mode, Game Review & PGN/FEN Importer Wiring
+  if (dom.openAnalysisBtn) {
+    dom.openAnalysisBtn.addEventListener('click', () => setAnalysisModeEnabled(!analysisState.enabled));
+  }
+  if (dom.analysisToggleBtn) {
+    dom.analysisToggleBtn.addEventListener('click', () => setAnalysisModeEnabled(!analysisState.enabled));
+  }
+  if (dom.analysisCloseBtn) {
+    dom.analysisCloseBtn.addEventListener('click', () => setAnalysisModeEnabled(false));
+  }
+  if (dom.analysisArrowsToggle) {
+    dom.analysisArrowsToggle.addEventListener('change', (e) => {
+      analysisState.showArrows = Boolean(e.target?.checked);
+      renderArrowsOverlay();
+    });
+  }
+  if (dom.analysisReviewBtn) {
+    dom.analysisReviewBtn.addEventListener('click', () => runFullGameReview());
+  }
+  if (dom.analysisGraph) {
+    dom.analysisGraph.addEventListener('click', (e) => {
+      const evals = analysisState.review.evals;
+      if (!analysisState.review.done || evals.length < 2) return;
+      const rect = dom.analysisGraph.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return;
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const targetPly = Math.round(ratio * (evals.length - 1));
+      stepHistoryTo(targetPly);
+    });
+  }
+  if (dom.openPgnImportBtn) {
+    dom.openPgnImportBtn.addEventListener('click', () => openPgnImportModal(false));
+  }
+  if (dom.analysisImportBtn) {
+    dom.analysisImportBtn.addEventListener('click', () => openPgnImportModal(false));
+  }
+  if (dom.movesImportBtn) {
+    dom.movesImportBtn.addEventListener('click', () => openPgnImportModal(false));
+  }
+  if (dom.pgnImportCancelBtn) {
+    dom.pgnImportCancelBtn.addEventListener('click', closePgnImportModal);
+  }
+  if (dom.pgnImportBackdrop) {
+    dom.pgnImportBackdrop.addEventListener('click', (e) => {
+      if (e.target === dom.pgnImportBackdrop) closePgnImportModal();
+    });
+  }
+  if (dom.pgnImportLoadBtn) {
+    dom.pgnImportLoadBtn.addEventListener('click', () => {
+      const raw = dom.pgnImportText ? dom.pgnImportText.value : '';
+      const vChoice = dom.pgnImportVariant ? dom.pgnImportVariant.value : 'auto';
+      loadImportedPgnOrFen(raw, vChoice);
+    });
+  }
+  if (dom.pgnCopyFenBtn) {
+    dom.pgnCopyFenBtn.addEventListener('click', () => {
+      const st = buildStateAtPly(viewPly);
+      const fen = stateToFEN(st, st.variant === 'crazyhouse');
+      copyText(fen).then((ok) => {
+        if (dom.pgnCopyFenBtn) {
+          dom.pgnCopyFenBtn.textContent = ok ? 'FEN Copied!' : 'Copy Failed';
+          setTimeout(() => {
+            if (dom.pgnCopyFenBtn) dom.pgnCopyFenBtn.textContent = 'Copy Current FEN';
+          }, 1500);
+        }
+      });
+    });
+  }
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('resize', syncChatUnreadState);
   }
@@ -1247,6 +1349,24 @@ if (typeof module !== 'undefined' && module.exports) {
     findBestTier2BotMove,
     pickBotSecretQueenCol,
     botConfig,
-    botRuntime
+    botRuntime,
+    normalizeImportedVariantName,
+    looksLikeFenString,
+    parseFenToState,
+    parsePgnToState,
+    parseFenOrPgnInput,
+    analysisState,
+    isSecretAssistName,
+    isSecretAssistActive,
+    getAnalysisEngineKind,
+    getAnalysisEngineDisplayName,
+    buildStateAtPly,
+    cpToWhiteWinPct,
+    formatEvalText,
+    classifyMoveQuality,
+    setAnalysisModeEnabled,
+    loadImportedPgnOrFen,
+    openPgnImportModal,
+    closePgnImportModal
   };
 }

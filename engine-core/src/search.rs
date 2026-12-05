@@ -284,18 +284,20 @@ impl Searcher {
 
             let from = mv.from();
             let to = mv.to();
-            let att_pc = (board.mailbox[from] as usize).min(5);
+            let raw_att = (board.mailbox[from] as usize).min(NUM_PIECES);
+            let att_pc = piece_to_hist_idx(raw_att);
 
             if mv.is_capture() {
-                let cap_pc = if mv.flag() == FLAG_EN_PASSANT {
+                let raw_cap = if mv.flag() == FLAG_EN_PASSANT {
                     PAWN
                 } else {
-                    (board.mailbox[to] as usize).min(6)
+                    (board.mailbox[to] as usize).min(NUM_PIECES)
                 };
-                if cap_pc == KING {
+                if raw_cap == KING {
                     scores[i] = 1_950_000;
                     continue;
                 }
+                let cap_pc = piece_to_hist_idx(raw_cap);
                 let is_self = cannibal && mv.flag() != FLAG_EN_PASSANT && (board.occ[us] & (1u64 << to)) != 0;
                 if is_self {
                     if mv.is_promo() && mv.promo_piece() == QUEEN {
@@ -306,16 +308,16 @@ impl Searcher {
                         scores[i] = 875_000;
                     } else if Self::self_cap_gives_check(board, mv) {
                         let bh = self.butterfly[us][from][to] as i32;
-                        scores[i] = 420_000 + bh - SEE_VALUE[cap_pc];
+                        scores[i] = 420_000 + bh - SEE_VALUE[raw_cap];
                     } else {
                         let bh = self.butterfly[us][from][to] as i32;
-                        scores[i] = -240_000 + bh - SEE_VALUE[cap_pc] * 2;
+                        scores[i] = -240_000 + bh - SEE_VALUE[raw_cap] * 2;
                     }
                 } else {
                     let mvv = MVV_LVA[att_pc][cap_pc] * 64;
-                    let ch = self.cap_hist[us][att_pc][to][cap_pc.min(5)] as i32;
+                    let ch = self.cap_hist[us][att_pc][to][cap_pc] as i32;
                     let promo_bonus = if mv.is_promo() && mv.promo_piece() == QUEEN { 150_000 } else { 0 };
-                    let good_see = SEE_VALUE[cap_pc] >= SEE_VALUE[att_pc] || board.see_ge(mv, 0);
+                    let good_see = SEE_VALUE[raw_cap] >= SEE_VALUE[raw_att] || board.see_ge(mv, 0);
                     if good_see {
                         scores[i] = 1_000_000 + mvv + ch + promo_bonus;
                     } else {
@@ -434,19 +436,19 @@ impl Searcher {
                 scores[i] = 2_000_000;
                 continue;
             }
-            let att_pc = (board.mailbox[mv.from()] as usize).min(5);
+            let att_pc = piece_to_hist_idx(board.mailbox[mv.from()] as usize);
             if mv.is_capture() {
-                let cap_pc = if mv.flag() == FLAG_EN_PASSANT {
+                let raw_cap = if mv.flag() == FLAG_EN_PASSANT {
                     PAWN
                 } else {
-                    (board.mailbox[mv.to()] as usize).min(6)
+                    (board.mailbox[mv.to()] as usize).min(NUM_PIECES)
                 };
-                if cap_pc == KING {
+                if raw_cap == KING {
                     scores[i] = 1_950_000;
                 } else if cannibal && mv.flag() != FLAG_EN_PASSANT && (board.occ[us] & (1u64 << mv.to())) != 0 {
-                    scores[i] = 200_000 - SEE_VALUE[cap_pc];
+                    scores[i] = 200_000 - SEE_VALUE[raw_cap];
                 } else {
-                    scores[i] = 1_000_000 + MVV_LVA[att_pc][cap_pc] * 64;
+                    scores[i] = 1_000_000 + MVV_LVA[att_pc][piece_to_hist_idx(raw_cap)] * 64;
                 }
             } else if mv.is_promo() {
                 scores[i] = 1_050_000;
@@ -470,16 +472,16 @@ impl Searcher {
                     }
                 } else {
                     if !mv.is_promo() {
-                        let cap_pc = if mv.flag() == FLAG_EN_PASSANT {
+                        let raw_cap = if mv.flag() == FLAG_EN_PASSANT {
                             PAWN
                         } else {
-                            (board.mailbox[mv.to()] as usize).min(6)
+                            (board.mailbox[mv.to()] as usize).min(NUM_PIECES)
                         };
-                        if cap_pc != KING && stand_pat + SEE_VALUE[cap_pc] + 200 < alpha {
+                        if raw_cap != KING && stand_pat + SEE_VALUE[raw_cap] + 200 < alpha {
                             continue;
                         }
-                        let att_pc = (board.mailbox[mv.from()] as usize).min(5);
-                        if SEE_VALUE[cap_pc] < SEE_VALUE[att_pc] && !board.see_ge(mv, 0) {
+                        let raw_att = (board.mailbox[mv.from()] as usize).min(NUM_PIECES);
+                        if SEE_VALUE[raw_cap] < SEE_VALUE[raw_att] && !board.see_ge(mv, 0) {
                             continue;
                         }
                     } else if !board.see_ge(mv, 0) {
@@ -835,7 +837,7 @@ impl Searcher {
 
             let from = mv.from();
             let to = mv.to();
-            let moved_pc = (board.mailbox[from] as usize).min(5);
+            let moved_pc = piece_to_hist_idx(board.mailbox[from] as usize);
             let is_cap = mv.is_capture();
             let is_self_cap = cannibal && is_cap && mv.flag() != FLAG_EN_PASSANT && (board.occ[us] & (1u64 << to)) != 0;
             let is_quiet_like = (!is_cap && !mv.is_promo()) || (is_self_cap && !mv.is_promo());
@@ -843,7 +845,7 @@ impl Searcher {
                 if mv.flag() == FLAG_EN_PASSANT {
                     PAWN
                 } else {
-                    (board.mailbox[to] as usize).min(5)
+                    piece_to_hist_idx(board.mailbox[to] as usize)
                 }
             } else {
                 0
@@ -1084,7 +1086,7 @@ impl Searcher {
             if !excluded.is_none() {
                 return alpha;
             }
-            if in_check {
+            if in_check || board.variant == VARIANT_SCHRODINGER {
                 return -MATE_SCORE + ply as i32;
             }
             return 0;

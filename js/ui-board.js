@@ -1066,6 +1066,20 @@ function renderMoveHistory() {
       (activeDisplayPly === wPly && !wIsBlindHidden ? ' active-ply' : '') +
       (wIsBlindHidden ? ' move-hidden' : wText === 'Fizzled' ? ' move-fizzled' : '');
     wMove.textContent = wText;
+    if (
+      typeof analysisState !== 'undefined' &&
+      analysisState.enabled &&
+      analysisState.review.done &&
+      analysisState.review.moves[wPly] &&
+      !wIsBlindHidden
+    ) {
+      const rev = analysisState.review.moves[wPly];
+      const tag = document.createElement('span');
+      tag.className = `move-review-tag tag-${rev.tag}`;
+      tag.textContent = rev.symbol;
+      tag.title = rev.bestSan ? `${rev.label} (Best: ${rev.bestSan})` : rev.label;
+      wMove.appendChild(tag);
+    }
     if (!wIsBlindHidden && wPly >= minReplayPly) {
       wMove.addEventListener('click', () =>
         stepHistoryTo(premoveBlind && wPly === moves.length - 1 ? moves.length : wPly)
@@ -1082,6 +1096,20 @@ function renderMoveHistory() {
         (activeDisplayPly === bPly && !bIsBlindHidden ? ' active-ply' : '') +
         (bIsBlindHidden ? ' move-hidden' : bText === 'Fizzled' ? ' move-fizzled' : '');
       bMove.textContent = bText;
+      if (
+        typeof analysisState !== 'undefined' &&
+        analysisState.enabled &&
+        analysisState.review.done &&
+        analysisState.review.moves[bPly] &&
+        !bIsBlindHidden
+      ) {
+        const rev = analysisState.review.moves[bPly];
+        const tag = document.createElement('span');
+        tag.className = `move-review-tag tag-${rev.tag}`;
+        tag.textContent = rev.symbol;
+        tag.title = rev.bestSan ? `${rev.label} (Best: ${rev.bestSan})` : rev.label;
+        bMove.appendChild(tag);
+      }
       if (!bIsBlindHidden && bPly >= minReplayPly) {
         bMove.addEventListener('click', () =>
           stepHistoryTo(premoveBlind && bPly === moves.length - 1 ? moves.length : bPly)
@@ -1192,6 +1220,9 @@ function renderAll() {
   renderPlayerBars();
   renderStatusAndControls();
   renderMoveHistory();
+  if (typeof renderAnalysisUI === 'function') renderAnalysisUI();
+  if (typeof triggerLiveAnalysisIfNeeded === 'function') triggerLiveAnalysisIfNeeded();
+  if (typeof triggerSecretAssistIfNeeded === 'function') triggerSecretAssistIfNeeded();
 }
 
 // --- Move History Replay (< / > & Arrow Keys) ---
