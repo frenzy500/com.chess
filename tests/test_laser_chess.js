@@ -305,6 +305,22 @@ console.log('2. Testing all 11 Chess.com Game Review classifications & exact 6-t
     bestCp: 50, playedCp: -10000, playedMateIn: -2
   });
   assert.strictEqual(gMateBlunder.classification, 'blunder');
+
+  // Lopsided eval saturation protection: hanging a Bishop at +24.9 -> +15.6 MUST be Blunder, NEVER Best!
+  const gLopsidedHang = app.classifyLaserMove({
+    preState: midPre, postState: midPost, move: midMove, moverColor: 'w',
+    legalMoveCount: 25, playedUci: 'd1d4', bestUci: 'e1e5',
+    bestCp: 2490, secondCp: 2400, playedCp: 1560
+  });
+  assert.strictEqual(gLopsidedHang.classification, 'blunder', 'Dropping +24.9 -> +15.6 must be Blunder, never Best');
+
+  // Losing side ignoring a free piece (-21.0 -> -24.5) MUST be Mistake, NEVER Best!
+  const gLopsidedMissCap = app.classifyLaserMove({
+    preState: midPre, postState: midPost, move: midMove, moverColor: 'w',
+    legalMoveCount: 25, playedUci: 'd1d4', bestUci: 'e1e5',
+    bestCp: -2100, secondCp: -2450, playedCp: -2450
+  });
+  assert.strictEqual(gLopsidedMissCap.classification, 'mistake', 'Ignoring a free piece at -21.0 -> -24.5 must be Mistake, never Best');
 }
 console.log('   PASS: All 11 Chess.com labels & 6 tiers classified accurately!');
 

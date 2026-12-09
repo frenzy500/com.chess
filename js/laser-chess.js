@@ -593,7 +593,21 @@ function classifyLaserMove(params) {
       ? laserCpToExpectedPoints(secondCp, secondMateIn)
       : null;
 
-  const epLoss = Math.max(0, bestEp - playedEp);
+  const rawEpLoss = Math.max(0, bestEp - playedEp);
+  const bothNonMate =
+    (bestMateIn === null || bestMateIn === undefined) &&
+    (playedMateIn === null || playedMateIn === undefined);
+  const cpLoss =
+    isEngineBest || !bothNonMate
+      ? 0
+      : Math.max(
+          0,
+          (Number.isFinite(bestCp) ? bestCp : 0) - (Number.isFinite(playedCp) ? playedCp : 0)
+        );
+  // Prevent logistic Expected Points saturation above ±500cp from grading hung pieces as "Best":
+  // In equal/normal games (-450..+450cp), rawEpLoss already dominates; in lopsided games (+15/-20),
+  // cpLoss / 2200 ensures losing 300cp (a minor piece) is a Mistake and 500cp+ is a Blunder.
+  const epLoss = isEngineBest ? 0 : Math.max(rawEpLoss, cpLoss / 2200);
   const secondGap = secondEp !== null ? Math.max(0, bestEp - secondEp) : 0;
 
   // 2. Book: established opening theory (before any laser disruption)
@@ -604,7 +618,7 @@ function classifyLaserMove(params) {
   // 3. Brilliant (!!): genuine non-pawn sacrifice that is best/near-best,
   //    doesn't leave mover dead lost, and isn't already trivially winning with tons of moves
   if (
-    (isEngineBest || epLoss <= 0.02) &&
+    (isEngineBest || (epLoss <= 0.02 && cpLoss <= 25)) &&
     playedEp >= 0.44 &&
     (bestEp <= 0.94 || secondGap >= 0.12) &&
     !isTrivialObviousRecapture(preState, move, moverColor) &&
@@ -615,7 +629,7 @@ function classifyLaserMove(params) {
 
   // 4. Great (!): the ONLY good move (decisive gap to 2nd best), critical tactic / defense / punishment
   const isOnlyGoodMove =
-    (isEngineBest || epLoss <= 0.015) &&
+    (isEngineBest || (epLoss <= 0.015 && cpLoss <= 20)) &&
     secondEp !== null &&
     secondGap >= 0.16 &&
     secondEp < 0.86 &&
@@ -623,7 +637,7 @@ function classifyLaserMove(params) {
     !isTrivialObviousRecapture(preState, move, moverColor);
 
   const isPunishingBlunder =
-    (isEngineBest || epLoss <= 0.012) &&
+    (isEngineBest || (epLoss <= 0.012 && cpLoss <= 20)) &&
     prevOppEpLoss >= 0.15 &&
     secondEp !== null &&
     secondGap >= 0.13 &&
@@ -634,12 +648,7 @@ function classifyLaserMove(params) {
     return buildGradeOutput('great', epLoss, bestCp, playedCp, bestUci);
   }
 
-  // 5. Best (*): top engine choice or virtually zero Expected Points lost
-  if (isEngineBest || epLoss <= 0.008) {
-    return buildGradeOutput('best', epLoss, bestCp, playedCp, bestUci);
-  }
-
-  // 6. Special check: allowing a forced mate when you weren't getting mated -> Blunder
+  // 5. Special check: allowing a forced mate when you weren't getting mated -> Blunder
   const allowedNewMate =
     playedMateIn !== null &&
     playedMateIn < 0 &&
@@ -648,19 +657,24 @@ function classifyLaserMove(params) {
     return buildGradeOutput('blunder', Math.max(epLoss, 0.35), bestCp, playedCp, bestUci);
   }
 
-  // 7. Special check: throwing away a forced mate
+  // 6. Special check: throwing away a forced mate
   const threwForcedMate =
     bestMateIn !== null &&
     bestMateIn > 0 &&
     !(playedMateIn !== null && playedMateIn > 0);
   if (threwForcedMate) {
     if (playedEp < 0.42) {
-      return buildGradeOutput('blunder', epLoss, bestCp, playedCp, bestUci);
+      return buildGradeOutput('blunder', Math.max(epLoss, 0.3), bestCp, playedCp, bestUci);
     }
     if (playedEp < 0.82) {
-      return buildGradeOutput('miss', epLoss, bestCp, playedCp, bestUci);
+      return buildGradeOutput('miss', Math.max(epLoss, 0.16), bestCp, playedCp, bestUci);
     }
-    return buildGradeOutput('mistake', epLoss, bestCp, playedCp, bestUci);
+    return buildGradeOutput('mistake', Math.max(epLoss, 0.14), bestCp, playedCp, bestUci);
+  }
+
+  // 7. Best (*): top engine choice or a true near-zero tie (<= 15cp)
+  if (isEngineBest || (epLoss <= 0.008 && cpLoss <= 15)) {
+    return buildGradeOutput('best', epLoss, bestCp, playedCp, bestUci);
   }
 
   // 8. Standard Chess.com Expected Points Loss bands + Miss detection
