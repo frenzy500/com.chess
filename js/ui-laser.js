@@ -1,8 +1,14 @@
 /* Laser Chess Live HUD, Coach Dual Eye-Laser System & Chess.com Classification Badges */
 'use strict';
 
-const COACH_ASSET_QUERY = '?v=20261209b';
+const COACH_ASSET_QUERY = '?v=20261209c';
 const COACH_FUNNY_HOLD_MS = 1000;
+const COACH_DRAW_CLASH_DURATIONS = Object.freeze({
+  chargeMs: 420,
+  clashMs: 2200,
+  explodeMs: 850,
+  annihilateOffsetMs: 140
+});
 
 const LASER_COACHES = Object.freeze({
   w: Object.freeze({
@@ -10,6 +16,8 @@ const LASER_COACHES = Object.freeze({
     name: 'Levy',
     normalSrc: 'assets/coaches/levy-normal.png' + COACH_ASSET_QUERY,
     laserSrc: 'assets/coaches/levy-laser.png' + COACH_ASSET_QUERY,
+    clashOuter: '#ff1a1a',
+    clashMid: '#ff4b2b',
     eyes: Object.freeze([
       Object.freeze({ x: 0.398, y: 0.418 }),
       Object.freeze({ x: 0.586, y: 0.414 })
@@ -20,6 +28,8 @@ const LASER_COACHES = Object.freeze({
     name: 'Mittens',
     normalSrc: 'assets/coaches/mittens-normal.png' + COACH_ASSET_QUERY,
     laserSrc: 'assets/coaches/mittens-laser.png' + COACH_ASSET_QUERY,
+    clashOuter: '#c026ff',
+    clashMid: '#ff2e93',
     eyes: Object.freeze([
       Object.freeze({ x: 0.342, y: 0.369 }),
       Object.freeze({ x: 0.658, y: 0.362 })
@@ -29,13 +39,30 @@ const LASER_COACHES = Object.freeze({
 
 const coachLaserVisual = {
   preloaded: false,
-  firingColor: null,     // 'w' | 'b' while dual eye-lasers are actively firing
+  firingColor: null,     // 'w' | 'b' while single-piece dual eye-lasers are firing
   firingTargetSq: null,  // { r, c } target square being lasered
   holdColor: null,       // 'w' | 'b' during 1.0s post-fire funny face hold
   holdTimer: null,
   permanentColor: null,  // 'w' | 'b' locked on game-over if a King was lasered
-  lastBeamKey: ''
+  lastBeamKey: '',
+  // Anime Draw Beam-Clash state
+  drawClashKey: null,
+  drawClashPhase: 'idle', // 'idle' | 'charge' | 'clash' | 'explode' | 'aftermath'
+  drawClashStartMs: 0,
+  drawClashRafId: null,
+  drawClashExplodedSfx: false,
+  annihilated: false
 };
+
+function isLaserDrawStatus(status) {
+  return (
+    status === 'stalemate' ||
+    status === 'draw_repetition' ||
+    status === 'draw_50' ||
+    status === 'draw_material' ||
+    status === 'draw_agreement'
+  );
+}
 
 function preloadLaserCoachAssets() {
   if (coachLaserVisual.preloaded || typeof Image !== 'function') return;
@@ -49,30 +76,55 @@ function preloadLaserCoachAssets() {
   }
 }
 
+function cancelCoachDrawClashAnimation() {
+  if (coachLaserVisual.drawClashRafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(coachLaserVisual.drawClashRafId);
+  }
+  coachLaserVisual.drawClashRafId = null;
+  if (dom.boardShell) {
+    dom.boardShell.classList.remove('laser-clash-shake', 'laser-clash-shake-intense');
+  }
+}
+
 function resetCoachLaserVisuals() {
   if (coachLaserVisual.holdTimer) {
     clearTimeout(coachLaserVisual.holdTimer);
     coachLaserVisual.holdTimer = null;
   }
+  cancelCoachDrawClashAnimation();
   coachLaserVisual.firingColor = null;
   coachLaserVisual.firingTargetSq = null;
   coachLaserVisual.holdColor = null;
   coachLaserVisual.permanentColor = null;
   coachLaserVisual.lastBeamKey = '';
+  coachLaserVisual.drawClashKey = null;
+  coachLaserVisual.drawClashPhase = 'idle';
+  coachLaserVisual.drawClashStartMs = 0;
+  coachLaserVisual.drawClashExplodedSfx = false;
+  coachLaserVisual.annihilated = false;
+
   if (dom.coachLaserOverlay) {
     dom.coachLaserOverlay.replaceChildren();
     dom.coachLaserOverlay.classList.remove('is-active');
     dom.coachLaserOverlay.classList.add('hidden');
   }
-  if (dom.topCoachCard) {
-    dom.topCoachCard.classList.remove('is-triggered', 'is-firing');
+  if (dom.boardShell) {
+    dom.boardShell.classList.remove('laser-clash-shake', 'laser-clash-shake-intense', 'laser-annihilated');
   }
-  if (dom.bottomCoachCard) {
-    dom.bottomCoachCard.classList.remove('is-triggered', 'is-firing');
+  for (const card of [dom.topCoachCard, dom.bottomCoachCard]) {
+    if (card) card.classList.remove('is-triggered', 'is-firing', 'is-charging', 'is-clashing', 'is-ko');
+  }
+  for (const ko of [dom.topCoachKo, dom.bottomCoachKo]) {
+    if (ko) ko.classList.add('hidden');
   }
 }
 
 function getCoachAvatarStateForSide(sideColor) {
+  if (coachLaserVisual.annihilated) return 'ko';
+  if (coachLaserVisual.drawClashPhase === 'charge') return 'charging';
+  if (coachLaserVisual.drawClashPhase === 'clash' || coachLaserVisual.drawClashPhase === 'explode') {
+    return 'clashing';
+  }
   if (coachLaserVisual.firingColor === sideColor) return 'firing';
   if (coachLaserVisual.permanentColor === sideColor || coachLaserVisual.holdColor === sideColor) {
     return 'triggered';
@@ -102,6 +154,478 @@ function computeCoachLaserGeometry(coachRect, sqRect, sideColor) {
   };
 }
 
+function getCoachEyesFromRect(rect, sideColor) {
+  const coach = LASER_COACHES[sideColor] || LASER_COACHES.w;
+  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+  return [
+    { x: rect.left + rect.width * coach.eyes[0].x, y: rect.top + rect.height * coach.eyes[0].y },
+    { x: rect.left + rect.width * coach.eyes[1].x, y: rect.top + rect.height * coach.eyes[1].y }
+  ];
+}
+
+function buildJaggedBoltPath(x1, y1, x2, y2, segments, jitter, seed) {
+  let d = `M ${x1.toFixed(1)} ${y1.toFixed(1)}`;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+  for (let i = 1; i < segments; i++) {
+    const t = i / segments;
+    const h = Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453;
+    const rand = (h - Math.floor(h)) * 2 - 1;
+    const offset = rand * jitter * (1 - Math.abs(t - 0.5));
+    const px = x1 + dx * t + nx * offset;
+    const py = y1 + dy * t + ny * offset;
+    d += ` L ${px.toFixed(1)} ${py.toFixed(1)}`;
+  }
+  d += ` L ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+  return d;
+}
+
+function renderCoachDrawClashFrame(elapsedMs) {
+  const overlay = dom.coachLaserOverlay;
+  if (!overlay || !dom.board || !dom.topCoachImg || !dom.bottomCoachImg) return;
+
+  const { chargeMs, clashMs, explodeMs, annihilateOffsetMs } = COACH_DRAW_CLASH_DURATIONS;
+  const clashEndMs = chargeMs + clashMs;
+  const totalMs = clashEndMs + explodeMs;
+
+  if (
+    typeof dom.topCoachImg.getBoundingClientRect !== 'function' ||
+    typeof dom.bottomCoachImg.getBoundingClientRect !== 'function' ||
+    typeof dom.board.getBoundingClientRect !== 'function'
+  ) {
+    return;
+  }
+
+  const topColor = boardFlipped ? 'w' : 'b';
+  const bottomColor = boardFlipped ? 'b' : 'w';
+  const topCoach = LASER_COACHES[topColor];
+  const bottomCoach = LASER_COACHES[bottomColor];
+  const topEyes = getCoachEyesFromRect(dom.topCoachImg.getBoundingClientRect(), topColor);
+  const bottomEyes = getCoachEyesFromRect(dom.bottomCoachImg.getBoundingClientRect(), bottomColor);
+  const boardRect = dom.board.getBoundingClientRect();
+
+  if (!topEyes || !bottomEyes || boardRect.width <= 0) return;
+
+  const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280;
+  const vh = (typeof window !== 'undefined' && window.innerHeight) || 800;
+  const cx = boardRect.left + boardRect.width * 0.5;
+  const cy = boardRect.top + boardRect.height * 0.5;
+  const boardSize = Math.min(boardRect.width, boardRect.height);
+
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const mk = (tag, attrs) => {
+    const n = document.createElementNS(svgNs, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    return n;
+  };
+
+  overlay.setAttribute('viewBox', `0 0 ${vw} ${vh}`);
+  overlay.setAttribute('width', String(vw));
+  overlay.setAttribute('height', String(vh));
+  overlay.classList.remove('is-active');
+
+  const frag = document.createDocumentFragment();
+  const defs = mk('defs', {});
+
+  const blur = mk('filter', {
+    id: 'clash-beam-blur',
+    x: '-45%',
+    y: '-45%',
+    width: '190%',
+    height: '190%'
+  });
+  blur.appendChild(mk('feGaussianBlur', { stdDeviation: '6.5' }));
+  defs.appendChild(blur);
+
+  const orbGrad = mk('radialGradient', { id: 'clash-orb-grad' });
+  orbGrad.appendChild(mk('stop', { offset: '0%', 'stop-color': '#ffffff', 'stop-opacity': '1' }));
+  orbGrad.appendChild(mk('stop', { offset: '30%', 'stop-color': '#fff4cc', 'stop-opacity': '0.98' }));
+  orbGrad.appendChild(mk('stop', { offset: '58%', 'stop-color': '#ff2b4a', 'stop-opacity': '0.9' }));
+  orbGrad.appendChild(mk('stop', { offset: '84%', 'stop-color': '#b829ff', 'stop-opacity': '0.45' }));
+  orbGrad.appendChild(mk('stop', { offset: '100%', 'stop-color': '#ff0000', 'stop-opacity': '0' }));
+  defs.appendChild(orbGrad);
+
+  const blastGrad = mk('radialGradient', { id: 'clash-blast-grad' });
+  blastGrad.appendChild(mk('stop', { offset: '0%', 'stop-color': '#ffffff', 'stop-opacity': '1' }));
+  blastGrad.appendChild(mk('stop', { offset: '35%', 'stop-color': '#fff0c2', 'stop-opacity': '0.98' }));
+  blastGrad.appendChild(mk('stop', { offset: '62%', 'stop-color': '#ff4d1a', 'stop-opacity': '0.92' }));
+  blastGrad.appendChild(mk('stop', { offset: '84%', 'stop-color': '#c81dff', 'stop-opacity': '0.52' }));
+  blastGrad.appendChild(mk('stop', { offset: '100%', 'stop-color': '#ff0000', 'stop-opacity': '0' }));
+  defs.appendChild(blastGrad);
+
+  frag.appendChild(defs);
+
+  if (elapsedMs < chargeMs) {
+    // PHASE 1: Staredown & Eye Power-Up Charge!
+    const p = Math.max(0, Math.min(1, elapsedMs / chargeMs));
+    const ringR = 26 * (1 - p * 0.68);
+    const flareR = 4 + p * 12;
+
+    for (const [eyes, coach] of [
+      [topEyes, topCoach],
+      [bottomEyes, bottomCoach]
+    ]) {
+      for (const eye of eyes) {
+        frag.appendChild(
+          mk('circle', {
+            cx: eye.x.toFixed(1),
+            cy: eye.y.toFixed(1),
+            r: ringR.toFixed(1),
+            fill: 'none',
+            stroke: coach.clashOuter,
+            'stroke-width': '2.4',
+            opacity: (0.35 + p * 0.65).toFixed(2)
+          })
+        );
+        frag.appendChild(
+          mk('circle', {
+            cx: eye.x.toFixed(1),
+            cy: eye.y.toFixed(1),
+            r: flareR.toFixed(1),
+            fill: coach.clashOuter,
+            opacity: (0.45 + p * 0.55).toFixed(2),
+            filter: 'url(#clash-beam-blur)'
+          })
+        );
+        frag.appendChild(
+          mk('circle', {
+            cx: eye.x.toFixed(1),
+            cy: eye.y.toFixed(1),
+            r: (2.2 + p * 3.4).toFixed(1),
+            fill: '#ffffff'
+          })
+        );
+      }
+    }
+  } else if (elapsedMs < clashEndMs) {
+    // PHASE 2: Anime Beam Struggle Tug-of-War in the Center of the Board!
+    const u = Math.max(0, Math.min(1, (elapsedMs - chargeMs) / clashMs));
+    // Tug-of-war oscillation: one coach pushes, other surges back, then high-frequency strain!
+    const macroWave = Math.sin(u * Math.PI * 2.45) * 0.21 * (1 - u * 0.35);
+    const microStrain = Math.sin(u * Math.PI * 19) * (0.025 + u * 0.032);
+    const swayX = Math.cos(u * Math.PI * 11) * (6 + u * 10);
+    const clashX = cx + swayX;
+    const clashY = cy + (macroWave + microStrain) * boardSize;
+
+    const beamPulse = 1 + Math.sin(elapsedMs * 0.055) * 0.16;
+    const outerW = (17 + u * 8) * beamPulse;
+    const midW = (9.5 + u * 4.5) * beamPulse;
+    const coreW = (4.5 + u * 2.2) * beamPulse;
+
+    const drawPair = (eyes, coach) => {
+      for (const eye of eyes) {
+        frag.appendChild(
+          mk('line', {
+            x1: eye.x.toFixed(1),
+            y1: eye.y.toFixed(1),
+            x2: clashX.toFixed(1),
+            y2: clashY.toFixed(1),
+            stroke: coach.clashOuter,
+            'stroke-width': outerW.toFixed(1),
+            'stroke-linecap': 'round',
+            opacity: '0.92',
+            filter: 'url(#clash-beam-blur)'
+          })
+        );
+        frag.appendChild(
+          mk('line', {
+            x1: eye.x.toFixed(1),
+            y1: eye.y.toFixed(1),
+            x2: clashX.toFixed(1),
+            y2: clashY.toFixed(1),
+            stroke: coach.clashMid,
+            'stroke-width': midW.toFixed(1),
+            'stroke-linecap': 'round',
+            opacity: '0.96'
+          })
+        );
+        frag.appendChild(
+          mk('line', {
+            x1: eye.x.toFixed(1),
+            y1: eye.y.toFixed(1),
+            x2: clashX.toFixed(1),
+            y2: clashY.toFixed(1),
+            stroke: '#ffffff',
+            'stroke-width': coreW.toFixed(1),
+            'stroke-linecap': 'round'
+          })
+        );
+      }
+      for (const eye of eyes) {
+        frag.appendChild(
+          mk('circle', {
+            cx: eye.x.toFixed(1),
+            cy: eye.y.toFixed(1),
+            r: (11 + u * 5).toFixed(1),
+            fill: coach.clashOuter,
+            opacity: '0.88',
+            filter: 'url(#clash-beam-blur)'
+          })
+        );
+        frag.appendChild(
+          mk('circle', {
+            cx: eye.x.toFixed(1),
+            cy: eye.y.toFixed(1),
+            r: (4.2 + u * 1.4).toFixed(1),
+            fill: '#ffffff'
+          })
+        );
+      }
+    };
+
+    drawPair(topEyes, topCoach);
+    drawPair(bottomEyes, bottomCoach);
+
+    // Expanding shockwave rings pulsing off the clash point
+    const ringPhase1 = (elapsedMs % 420) / 420;
+    const ringPhase2 = ((elapsedMs + 210) % 420) / 420;
+    for (const rp of [ringPhase1, ringPhase2]) {
+      const rr = (26 + u * 30) + rp * (boardSize * 0.34);
+      frag.appendChild(
+        mk('circle', {
+          cx: clashX.toFixed(1),
+          cy: clashY.toFixed(1),
+          r: rr.toFixed(1),
+          fill: 'none',
+          stroke: rp < 0.5 ? '#ffffff' : '#ff4060',
+          'stroke-width': (3.6 * (1 - rp) + 0.8).toFixed(1),
+          opacity: ((1 - rp) * (0.45 + u * 0.45)).toFixed(2)
+        })
+      );
+    }
+
+    // Swelling white-hot anime clash sphere
+    const orbR = (34 + u * 58) * (1 + Math.sin(elapsedMs * 0.08) * 0.12);
+    frag.appendChild(
+      mk('circle', {
+        cx: clashX.toFixed(1),
+        cy: clashY.toFixed(1),
+        r: (orbR * 1.38).toFixed(1),
+        fill: 'url(#clash-orb-grad)'
+      })
+    );
+    frag.appendChild(
+      mk('circle', {
+        cx: clashX.toFixed(1),
+        cy: clashY.toFixed(1),
+        r: (orbR * 0.52).toFixed(1),
+        fill: '#ffffff',
+        opacity: '0.98'
+      })
+    );
+
+    // 10 jagged crackling anime lightning arcs radiating out from clash center
+    const tickSeed = Math.floor(elapsedMs / 42);
+    const boltCount = 10;
+    for (let b = 0; b < boltCount; b++) {
+      const ang = (b / boltCount) * Math.PI * 2 + Math.sin(tickSeed * 3.1 + b) * 0.45;
+      const reach = orbR * (1.25 + ((b * 37 + tickSeed * 13) % 10) * 0.14) + u * 45;
+      const bx2 = clashX + Math.cos(ang) * reach;
+      const by2 = clashY + Math.sin(ang) * reach;
+      const d = buildJaggedBoltPath(clashX, clashY, bx2, by2, 5, 16 + u * 14, tickSeed * 17 + b * 5);
+      frag.appendChild(
+        mk('path', {
+          d,
+          fill: 'none',
+          stroke: b % 2 === 0 ? topCoach.clashOuter : bottomCoach.clashOuter,
+          'stroke-width': '4.4',
+          'stroke-linecap': 'round',
+          opacity: '0.82',
+          filter: 'url(#clash-beam-blur)'
+        })
+      );
+      frag.appendChild(
+        mk('path', {
+          d,
+          fill: 'none',
+          stroke: '#ffffff',
+          'stroke-width': '1.9',
+          'stroke-linecap': 'round',
+          opacity: '0.95'
+        })
+      );
+    }
+  } else {
+    // PHASE 3: CRITICAL OVERLOAD SUPER-EXPLOSION!
+    const expElapsed = elapsedMs - clashEndMs;
+    const e = Math.max(0, Math.min(1, expElapsed / explodeMs));
+    const fadeOut = e < 0.22 ? 1 : Math.max(0, 1 - (e - 0.22) / 0.78);
+    const blastR = boardSize * (0.28 + Math.pow(e, 0.48) * 0.92);
+
+    // Massive expanding plasma fireball
+    frag.appendChild(
+      mk('circle', {
+        cx: cx.toFixed(1),
+        cy: cy.toFixed(1),
+        r: blastR.toFixed(1),
+        fill: 'url(#clash-blast-grad)',
+        opacity: fadeOut.toFixed(3)
+      })
+    );
+
+    // Expanding double shockwave rings
+    frag.appendChild(
+      mk('circle', {
+        cx: cx.toFixed(1),
+        cy: cy.toFixed(1),
+        r: (blastR * 1.12).toFixed(1),
+        fill: 'none',
+        stroke: '#ffffff',
+        'stroke-width': (12 * (1 - e) + 2).toFixed(1),
+        opacity: (fadeOut * 0.92).toFixed(3)
+      })
+    );
+    frag.appendChild(
+      mk('circle', {
+        cx: cx.toFixed(1),
+        cy: cy.toFixed(1),
+        r: (blastR * 0.82).toFixed(1),
+        fill: 'none',
+        stroke: '#ff3b3b',
+        'stroke-width': (18 * (1 - e) + 3).toFixed(1),
+        opacity: (fadeOut * 0.85).toFixed(3),
+        filter: 'url(#clash-beam-blur)'
+      })
+    );
+
+    // 18 radial blast rays flying outward
+    const rayCount = 18;
+    for (let i = 0; i < rayCount; i++) {
+      const ang = (i / rayCount) * Math.PI * 2 + 0.14;
+      const inner = blastR * (0.18 + e * 0.35);
+      const outer = blastR * (0.95 + (i % 3) * 0.16);
+      frag.appendChild(
+        mk('line', {
+          x1: (cx + Math.cos(ang) * inner).toFixed(1),
+          y1: (cy + Math.sin(ang) * inner).toFixed(1),
+          x2: (cx + Math.cos(ang) * outer).toFixed(1),
+          y2: (cy + Math.sin(ang) * outer).toFixed(1),
+          stroke: i % 2 === 0 ? '#ffffff' : '#ffcf5c',
+          'stroke-width': ((5.5 - e * 3.8) + (i % 2)).toFixed(1),
+          'stroke-linecap': 'round',
+          opacity: (fadeOut * 0.9).toFixed(3)
+        })
+      );
+    }
+
+    // Smooth full-viewport blinding white-out flash peaking right as everything vaporizes
+    if (e < 0.44) {
+      const flashOp = e < 0.14 ? e / 0.14 : Math.max(0, 1 - (e - 0.14) / 0.3);
+      frag.appendChild(
+        mk('rect', {
+          x: '0',
+          y: '0',
+          width: String(vw),
+          height: String(vh),
+          fill: '#ffffff',
+          opacity: (flashOp * 0.78).toFixed(3)
+        })
+      );
+    }
+
+    // Trigger Total Annihilation right inside the white-out peak!
+    if (expElapsed >= annihilateOffsetMs && !coachLaserVisual.annihilated) {
+      coachLaserVisual.annihilated = true;
+      if (dom.boardShell) {
+        dom.boardShell.classList.remove('laser-clash-shake', 'laser-clash-shake-intense');
+        dom.boardShell.classList.add('laser-annihilated');
+      }
+      renderCoachAvatars(true);
+      renderLaserBoardOverlays();
+    }
+  }
+
+  overlay.replaceChildren(frag);
+  overlay.classList.remove('hidden');
+
+  if (elapsedMs >= totalMs) {
+    coachLaserVisual.drawClashPhase = 'aftermath';
+    cancelCoachDrawClashAnimation();
+    overlay.replaceChildren();
+    overlay.classList.add('hidden');
+  }
+}
+
+function startCoachDrawClashSequence(drawKey) {
+  if (coachLaserVisual.holdTimer) {
+    clearTimeout(coachLaserVisual.holdTimer);
+    coachLaserVisual.holdTimer = null;
+  }
+  cancelCoachDrawClashAnimation();
+
+  coachLaserVisual.firingColor = null;
+  coachLaserVisual.firingTargetSq = null;
+  coachLaserVisual.holdColor = null;
+  coachLaserVisual.permanentColor = null;
+  coachLaserVisual.drawClashKey = drawKey;
+  coachLaserVisual.drawClashPhase = 'charge';
+  coachLaserVisual.drawClashStartMs = getNowPerf();
+  coachLaserVisual.drawClashExplodedSfx = false;
+  coachLaserVisual.annihilated = false;
+
+  if (dom.boardShell) {
+    dom.boardShell.classList.remove('laser-annihilated');
+  }
+
+  playSound('laserClash');
+  renderCoachAvatars(true);
+
+  if (typeof requestAnimationFrame !== 'function') {
+    coachLaserVisual.drawClashPhase = 'aftermath';
+    coachLaserVisual.annihilated = true;
+    return;
+  }
+
+  const { chargeMs, clashMs, explodeMs } = COACH_DRAW_CLASH_DURATIONS;
+  const clashEndMs = chargeMs + clashMs;
+  const totalMs = clashEndMs + explodeMs;
+
+  const step = () => {
+    if (coachLaserVisual.drawClashKey !== drawKey) return;
+    const elapsed = Math.max(0, getNowPerf() - coachLaserVisual.drawClashStartMs);
+
+    const prevPhase = coachLaserVisual.drawClashPhase;
+    let nextPhase = 'charge';
+    if (elapsed >= totalMs) nextPhase = 'aftermath';
+    else if (elapsed >= clashEndMs) nextPhase = 'explode';
+    else if (elapsed >= chargeMs) nextPhase = 'clash';
+
+    if (nextPhase !== prevPhase) {
+      coachLaserVisual.drawClashPhase = nextPhase;
+      if (nextPhase === 'clash') {
+        if (dom.boardShell) dom.boardShell.classList.add('laser-clash-shake');
+        renderCoachAvatars(true);
+      } else if (nextPhase === 'explode') {
+        if (!coachLaserVisual.drawClashExplodedSfx) {
+          coachLaserVisual.drawClashExplodedSfx = true;
+          playSound('laserExplosion');
+        }
+        if (dom.boardShell) {
+          dom.boardShell.classList.remove('laser-clash-shake');
+          dom.boardShell.classList.add('laser-clash-shake-intense');
+        }
+        renderCoachAvatars(true);
+      }
+    } else if (nextPhase === 'clash' && elapsed >= chargeMs + clashMs * 0.58 && dom.boardShell) {
+      dom.boardShell.classList.remove('laser-clash-shake');
+      dom.boardShell.classList.add('laser-clash-shake-intense');
+    }
+
+    renderCoachDrawClashFrame(elapsed);
+
+    if (coachLaserVisual.drawClashPhase !== 'aftermath' && coachLaserVisual.drawClashKey === drawKey) {
+      coachLaserVisual.drawClashRafId = requestAnimationFrame(step);
+    } else {
+      coachLaserVisual.drawClashRafId = null;
+    }
+  };
+
+  coachLaserVisual.drawClashRafId = requestAnimationFrame(step);
+}
+
 function syncCoachLaserStateFromGame(showHud) {
   if (!showHud) {
     resetCoachLaserVisuals();
@@ -113,6 +637,25 @@ function syncCoachLaserStateFromGame(showHud) {
   const liveLaser = gameState.laser || createInitialLaserMeta();
   const phase = viewingLive ? liveLaser.phase || 'idle' : 'idle';
   const ev = liveLaser.lastEvent || null;
+
+  // Toggle live board annihilation CSS off when browsing replay history (< / >)
+  if (dom.boardShell) {
+    dom.boardShell.classList.toggle('laser-annihilated', Boolean(viewingLive && coachLaserVisual.annihilated));
+  }
+
+  // Trigger Epic Anime Draw Beam-Clash whenever a Laser Chess match settles into ANY Draw!
+  if (viewingLive && phase === 'idle' && isLaserDrawStatus(gameState.status)) {
+    const drawKey = `${net.currentMatchId || 'local'}:${gameState.moveHistory.length}:${gameState.status}`;
+    if (coachLaserVisual.drawClashKey !== drawKey) {
+      startCoachDrawClashSequence(drawKey);
+    }
+    return;
+  }
+
+  // If a new match started after a draw clash, clear the clash state cleanly
+  if (gameState.status === 'playing' && coachLaserVisual.drawClashKey !== null) {
+    resetCoachLaserVisuals();
+  }
 
   if (viewingLive && phase === 'lasering' && ev?.lasered && ev.laserTargetSq) {
     if (coachLaserVisual.holdTimer) {
@@ -164,17 +707,21 @@ function syncCoachLaserStateFromGame(showHud) {
   }
 }
 
-function renderSingleCoachCard(cardEl, imgEl, nameEl, sideColor, showHud) {
+function renderSingleCoachCard(cardEl, imgEl, koEl, nameEl, sideColor, showHud) {
   if (!cardEl) return;
   cardEl.classList.toggle('hidden', !showHud);
   if (!showHud) {
-    cardEl.classList.remove('is-triggered', 'is-firing');
+    cardEl.classList.remove('is-triggered', 'is-firing', 'is-charging', 'is-clashing', 'is-ko');
+    if (koEl) koEl.classList.add('hidden');
     return;
   }
   const coach = LASER_COACHES[sideColor] || LASER_COACHES.w;
   const state = getCoachAvatarStateForSide(sideColor);
   const isFiring = state === 'firing';
-  const isTriggered = isFiring || state === 'triggered';
+  const isCharging = state === 'charging';
+  const isClashing = state === 'clashing';
+  const isKo = state === 'ko';
+  const isTriggered = isFiring || isCharging || isClashing || isKo || state === 'triggered';
   const wantSrc = isTriggered ? coach.laserSrc : coach.normalSrc;
 
   if (imgEl) {
@@ -187,23 +734,39 @@ function renderSingleCoachCard(cardEl, imgEl, nameEl, sideColor, showHud) {
   if (nameEl) {
     nameEl.textContent = coach.name;
   }
+  if (koEl) {
+    koEl.classList.toggle('hidden', !isKo);
+  }
   cardEl.dataset.coachColor = sideColor;
   cardEl.dataset.coachId = coach.id;
   cardEl.dataset.coachState = state;
-  cardEl.classList.toggle('is-triggered', isTriggered);
+  cardEl.classList.toggle('is-triggered', isTriggered && !isKo);
   cardEl.classList.toggle('is-firing', isFiring);
+  cardEl.classList.toggle('is-charging', isCharging);
+  cardEl.classList.toggle('is-clashing', isClashing);
+  cardEl.classList.toggle('is-ko', isKo);
 }
 
 function renderCoachAvatars(showHud) {
   const bottomColor = boardFlipped ? 'b' : 'w';
   const topColor = bottomColor === 'w' ? 'b' : 'w';
-  renderSingleCoachCard(dom.topCoachCard, dom.topCoachImg, dom.topCoachName, topColor, showHud);
-  renderSingleCoachCard(dom.bottomCoachCard, dom.bottomCoachImg, dom.bottomCoachName, bottomColor, showHud);
+  renderSingleCoachCard(dom.topCoachCard, dom.topCoachImg, dom.topCoachKo, dom.topCoachName, topColor, showHud);
+  renderSingleCoachCard(dom.bottomCoachCard, dom.bottomCoachImg, dom.bottomCoachKo, dom.bottomCoachName, bottomColor, showHud);
 }
 
 function renderCoachLaserOverlay(showHud) {
   const overlay = dom.coachLaserOverlay;
   if (!overlay) return;
+
+  // Never clobber the active Anime Draw Beam-Clash SVG loop!
+  if (
+    showHud &&
+    (coachLaserVisual.drawClashPhase === 'charge' ||
+      coachLaserVisual.drawClashPhase === 'clash' ||
+      coachLaserVisual.drawClashPhase === 'explode')
+  ) {
+    return;
+  }
 
   if (!showHud || !coachLaserVisual.firingColor || !coachLaserVisual.firingTargetSq || !dom.board) {
     overlay.replaceChildren();
@@ -390,6 +953,14 @@ function renderCoachLaserOverlay(showHud) {
 }
 
 function updateCoachLaserOverlayOnViewportChange() {
+  if (
+    coachLaserVisual.drawClashPhase === 'charge' ||
+    coachLaserVisual.drawClashPhase === 'clash' ||
+    coachLaserVisual.drawClashPhase === 'explode'
+  ) {
+    renderCoachDrawClashFrame(Math.max(0, getNowPerf() - coachLaserVisual.drawClashStartMs));
+    return;
+  }
   if (!coachLaserVisual.firingColor || !coachLaserVisual.firingTargetSq) return;
   renderCoachLaserOverlay(true);
 }
@@ -647,6 +1218,25 @@ function renderLaserBoardOverlays() {
         hasElements = true;
       }
     }
+  }
+
+  // 5. Total Annihilation Aftermath (Draw Beam-Clash Explosion)
+  if (viewingLive && coachLaserVisual.annihilated && isLaserDrawStatus(gameState.status)) {
+    const crater = document.createElement('div');
+    crater.className = 'laser-scorch-crater';
+    frag.appendChild(crater);
+
+    const banner = document.createElement('div');
+    banner.className = 'laser-annihilation-banner';
+    const title = document.createElement('span');
+    title.className = 'laser-annihilation-title';
+    title.textContent = 'MUTUAL ANNIHILATION';
+    const sub = document.createElement('span');
+    sub.className = 'laser-annihilation-sub';
+    sub.textContent = 'Levy & Mittens destroyed the entire board — Draw!';
+    banner.append(title, sub);
+    frag.appendChild(banner);
+    hasElements = true;
   }
 
   dom.laserVfxLayer.replaceChildren(frag);

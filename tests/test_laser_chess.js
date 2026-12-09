@@ -92,6 +92,21 @@ console.log('1. Checking Laser Chess variant registration, Stockfish routing, DO
   assert.strictEqual(app.LASER_COACHES.w.name, 'Levy');
   assert.strictEqual(app.LASER_COACHES.b.name, 'Mittens');
   assert.strictEqual(app.COACH_FUNNY_HOLD_MS, 1000, 'Funny face hold must be 1.0s');
+  assert(
+    app.isLaserDrawStatus('stalemate') &&
+      app.isLaserDrawStatus('draw_repetition') &&
+      app.isLaserDrawStatus('draw_50') &&
+      app.isLaserDrawStatus('draw_material') &&
+      app.isLaserDrawStatus('draw_agreement') &&
+      !app.isLaserDrawStatus('checkmate') &&
+      !app.isLaserDrawStatus('playing'),
+    'Draw anime clash detector matches all 5 draw statuses'
+  );
+  assert(
+    app.COACH_DRAW_CLASH_DURATIONS.clashMs >= 2000 && app.COACH_DRAW_CLASH_DURATIONS.explodeMs >= 700,
+    'Anime draw beam clash has dramatic multi-second struggle and explosion'
+  );
+  assert(indexHtml.includes('id="top-coach-ko"') && indexHtml.includes('id="bottom-coach-ko"'), 'Coach K.O. stamps present');
   const levyGeom = app.computeCoachLaserGeometry(
     { left: 100, top: 600, width: 40, height: 40 },
     { left: 300, top: 300, width: 80, height: 80 },

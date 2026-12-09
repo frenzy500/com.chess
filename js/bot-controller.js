@@ -1,7 +1,7 @@
 /* Unified Bot Match Controller: Tier-1 Stockfish WASM (UCI) + Tier-2 Variant Worker */
 'use strict';
 
-const BOT_ASSET_QUERY = '?v=20261209b';
+const BOT_ASSET_QUERY = '?v=20261209c';
 
 function isBotModeActive() {
   return net.mode === 'bot' && Boolean(botRuntime.active);

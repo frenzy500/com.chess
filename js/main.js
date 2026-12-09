@@ -64,6 +64,7 @@ function cacheDom() {
   dom.topPocket = document.getElementById('top-pocket');
   dom.topCoachCard = document.getElementById('top-coach-card');
   dom.topCoachImg = document.getElementById('top-coach-img');
+  dom.topCoachKo = document.getElementById('top-coach-ko');
   dom.topCoachName = document.getElementById('top-coach-name');
   dom.topClock = document.getElementById('top-clock');
 
@@ -77,6 +78,7 @@ function cacheDom() {
   dom.bottomPocket = document.getElementById('bottom-pocket');
   dom.bottomCoachCard = document.getElementById('bottom-coach-card');
   dom.bottomCoachImg = document.getElementById('bottom-coach-img');
+  dom.bottomCoachKo = document.getElementById('bottom-coach-ko');
   dom.bottomCoachName = document.getElementById('bottom-coach-name');
   dom.bottomClock = document.getElementById('bottom-clock');
 
@@ -1425,9 +1427,12 @@ if (typeof module !== 'undefined' && module.exports) {
     beginLaserMoveResolution,
     LASER_COACHES,
     COACH_FUNNY_HOLD_MS,
+    COACH_DRAW_CLASH_DURATIONS,
     coachLaserVisual,
+    isLaserDrawStatus,
     resetCoachLaserVisuals,
     computeCoachLaserGeometry,
-    getCoachAvatarStateForSide
+    getCoachAvatarStateForSide,
+    startCoachDrawClashSequence
   };
 }

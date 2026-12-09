@@ -223,6 +223,95 @@ function playSound(kind) {
       playToneNote(ctx, t, 261.63, 0.09, 0.11, 'triangle');
       playToneNote(ctx, t + 0.09, 207.65, 0.1, 0.16, 'triangle');
       break;
+    case 'laserClash': {
+      // Anime dual-beam power-up + 2.2s straining beam-clash roar + rising critical whine
+      const dur = 2.65;
+      const droneA = ctx.createOscillator();
+      droneA.type = 'sawtooth';
+      droneA.frequency.setValueAtTime(110, t);
+      droneA.frequency.exponentialRampToValueAtTime(175, t + 0.45);
+      droneA.frequency.linearRampToValueAtTime(240, t + dur);
+
+      const droneB = ctx.createOscillator();
+      droneB.type = 'sawtooth';
+      droneB.frequency.setValueAtTime(116, t);
+      droneB.frequency.exponentialRampToValueAtTime(188, t + 0.45);
+      droneB.frequency.linearRampToValueAtTime(268, t + dur);
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(420, t);
+      filter.frequency.exponentialRampToValueAtTime(1800, t + 0.5);
+      filter.frequency.exponentialRampToValueAtTime(3400, t + dur);
+      filter.Q.setValueAtTime(2.6, t);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.11, t + 0.35);
+      gain.gain.linearRampToValueAtTime(0.17, t + 0.55);
+      gain.gain.linearRampToValueAtTime(0.22, t + dur - 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur + 0.04);
+
+      droneA.connect(filter);
+      droneB.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      droneA.start(t);
+      droneB.start(t);
+      droneA.stop(t + dur + 0.06);
+      droneB.stop(t + dur + 0.06);
+
+      // Rising high-pitched critical overload whine right before explosion
+      const whine = ctx.createOscillator();
+      whine.type = 'sine';
+      whine.frequency.setValueAtTime(520, t + 0.45);
+      whine.frequency.exponentialRampToValueAtTime(2400, t + dur);
+      const whineGain = ctx.createGain();
+      whineGain.gain.setValueAtTime(0.001, t + 0.45);
+      whineGain.gain.linearRampToValueAtTime(0.08, t + dur - 0.12);
+      whineGain.gain.exponentialRampToValueAtTime(0.001, t + dur + 0.04);
+      whine.connect(whineGain);
+      whineGain.connect(ctx.destination);
+      whine.start(t + 0.45);
+      whine.stop(t + dur + 0.06);
+      break;
+    }
+    case 'laserExplosion': {
+      // Deep seismic shockwave boom + high-energy white-noise detonation burst
+      const boom = ctx.createOscillator();
+      boom.type = 'sine';
+      boom.frequency.setValueAtTime(155, t);
+      boom.frequency.exponentialRampToValueAtTime(28, t + 0.72);
+      const boomGain = ctx.createGain();
+      boomGain.gain.setValueAtTime(0.001, t);
+      boomGain.gain.linearRampToValueAtTime(0.38, t + 0.015);
+      boomGain.gain.exponentialRampToValueAtTime(0.001, t + 0.78);
+      boom.connect(boomGain);
+      boomGain.connect(ctx.destination);
+      boom.start(t);
+      boom.stop(t + 0.8);
+
+      const sampleCount = Math.floor(ctx.sampleRate * 0.75);
+      const noiseBuf = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+      const data = noiseBuf.getChannelData(0);
+      for (let i = 0; i < sampleCount; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / sampleCount, 1.35);
+      }
+      const noise = ctx.createBufferSource();
+      noise.buffer = noiseBuf;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(3600, t);
+      lp.frequency.exponentialRampToValueAtTime(220, t + 0.7);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.32, t);
+      nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.74);
+      noise.connect(lp);
+      lp.connect(nGain);
+      nGain.connect(ctx.destination);
+      noise.start(t);
+      break;
+    }
     default:
       break;
   }
