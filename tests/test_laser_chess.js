@@ -76,11 +76,34 @@ console.log('1. Checking Laser Chess variant registration, Stockfish routing, DO
 
   assert(indexHtml.includes('id="icon-variant-laser"'), 'SVG icon symbol for Laser Chess present');
   assert(indexHtml.includes('id="laser-vfx-layer"'), 'Board Laser VFX overlay layer present');
+  assert(indexHtml.includes('id="coach-laser-overlay"'), 'Full-viewport Coach Dual Eye-Laser SVG overlay present');
+  assert(indexHtml.includes('id="top-coach-card"') && indexHtml.includes('id="bottom-coach-card"'), 'Coach portrait cards present in player bars');
   assert(indexHtml.includes('id="laser-hud"'), 'Laser Chess HUD panel present');
   assert(indexHtml.includes('data-variant="laser"'), 'Laser Chess variant buttons present');
   assert(indexHtml.includes('value="laser"'), 'Laser Chess PGN import option present');
-  assert(styleCss.includes('laser-beam-strike'), 'Laser beam animation CSS present');
+  assert(styleCss.includes('.coach-laser-overlay') && styleCss.includes('pointer-events: none'), 'Coach laser overlay CSS sets pointer-events: none');
   assert(!/innerHTML|outerHTML|insertAdjacentHTML/.test(gameJs), 'Strict zero innerHTML invariant preserved');
+
+  // Verify all 4 cropped Coach sprites & geometry math
+  for (const fn of ['levy-normal.png', 'levy-laser.png', 'mittens-normal.png', 'mittens-laser.png']) {
+    const fp = path.join(repoDir, 'assets', 'coaches', fn);
+    assert(fs.existsSync(fp) && fs.statSync(fp).size > 2000, `Missing or empty coach sprite: assets/coaches/${fn}`);
+  }
+  assert.strictEqual(app.LASER_COACHES.w.name, 'Levy');
+  assert.strictEqual(app.LASER_COACHES.b.name, 'Mittens');
+  assert.strictEqual(app.COACH_FUNNY_HOLD_MS, 1000, 'Funny face hold must be 1.0s');
+  const levyGeom = app.computeCoachLaserGeometry(
+    { left: 100, top: 600, width: 40, height: 40 },
+    { left: 300, top: 300, width: 80, height: 80 },
+    'w'
+  );
+  assert(levyGeom && levyGeom.eye1.x < levyGeom.eye2.x && levyGeom.target.x === 340 && levyGeom.target.y === 340, 'Levy eye-to-square geometry computed accurately');
+  const mittensGeom = app.computeCoachLaserGeometry(
+    { left: 100, top: 20, width: 40, height: 40 },
+    { left: 300, top: 300, width: 80, height: 80 },
+    'b'
+  );
+  assert(mittensGeom && mittensGeom.eye1.x < mittensGeom.eye2.x && mittensGeom.target.x === 340, 'Mittens eye-to-square geometry computed accurately');
 
   // Verify invite/laser.html redirect safety
   const invitePath = path.join(repoDir, 'invite', 'laser.html');

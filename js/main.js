@@ -62,6 +62,9 @@ function cacheDom() {
   dom.topCaptured = document.getElementById('top-captured');
   dom.topMaterial = document.getElementById('top-material');
   dom.topPocket = document.getElementById('top-pocket');
+  dom.topCoachCard = document.getElementById('top-coach-card');
+  dom.topCoachImg = document.getElementById('top-coach-img');
+  dom.topCoachName = document.getElementById('top-coach-name');
   dom.topClock = document.getElementById('top-clock');
 
   dom.bottomSwatch = document.getElementById('bottom-color-swatch');
@@ -72,6 +75,9 @@ function cacheDom() {
   dom.bottomCaptured = document.getElementById('bottom-captured');
   dom.bottomMaterial = document.getElementById('bottom-material');
   dom.bottomPocket = document.getElementById('bottom-pocket');
+  dom.bottomCoachCard = document.getElementById('bottom-coach-card');
+  dom.bottomCoachImg = document.getElementById('bottom-coach-img');
+  dom.bottomCoachName = document.getElementById('bottom-coach-name');
   dom.bottomClock = document.getElementById('bottom-clock');
 
   dom.soundToggleBtn = document.getElementById('sound-toggle-btn');
@@ -217,6 +223,7 @@ function cacheDom() {
   dom.schrodingerSides = document.getElementById('schrodinger-sides');
 
   dom.laserVfxLayer = document.getElementById('laser-vfx-layer');
+  dom.coachLaserOverlay = document.getElementById('coach-laser-overlay');
   dom.laserHud = document.getElementById('laser-hud');
   dom.laserPhaseBadge = document.getElementById('laser-phase-badge');
   dom.laserSides = document.getElementById('laser-sides');
@@ -1214,7 +1221,21 @@ function initUI() {
     });
   }
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    window.addEventListener('resize', syncChatUnreadState);
+    window.addEventListener('resize', () => {
+      syncChatUnreadState();
+      if (typeof updateCoachLaserOverlayOnViewportChange === 'function') {
+        updateCoachLaserOverlayOnViewportChange();
+      }
+    });
+    window.addEventListener(
+      'scroll',
+      () => {
+        if (typeof updateCoachLaserOverlayOnViewportChange === 'function') {
+          updateCoachLaserOverlayOnViewportChange();
+        }
+      },
+      { passive: true }
+    );
   }
 
   // Live 100ms clock refresh
@@ -1401,6 +1422,12 @@ if (typeof module !== 'undefined' && module.exports) {
     isLaserResolvingNow,
     stopLaserEngineWork,
     resetLaserRuntimeForNewMatch,
-    beginLaserMoveResolution
+    beginLaserMoveResolution,
+    LASER_COACHES,
+    COACH_FUNNY_HOLD_MS,
+    coachLaserVisual,
+    resetCoachLaserVisuals,
+    computeCoachLaserGeometry,
+    getCoachAvatarStateForSide
   };
 }

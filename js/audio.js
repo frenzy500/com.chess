@@ -158,38 +158,54 @@ function playSound(kind) {
       playToneNote(ctx, t + 0.06, 783.99, 0.09, 0.13, 'triangle');
       break;
     case 'laserFire': {
-      // High-energy descending plasma beam + vaporize burst
-      const beam = ctx.createOscillator();
-      beam.type = 'sawtooth';
-      beam.frequency.setValueAtTime(1480, t);
-      beam.frequency.exponentialRampToValueAtTime(170, t + 0.36);
-      const beamFilter = ctx.createBiquadFilter();
-      beamFilter.type = 'lowpass';
-      beamFilter.frequency.setValueAtTime(3400, t);
-      beamFilter.frequency.exponentialRampToValueAtTime(420, t + 0.36);
-      const beamGain = ctx.createGain();
-      beamGain.gain.setValueAtTime(0.001, t);
-      beamGain.gain.linearRampToValueAtTime(0.18, t + 0.02);
-      beamGain.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
-      beam.connect(beamFilter);
-      beamFilter.connect(beamGain);
-      beamGain.connect(ctx.destination);
-      beam.start(t);
-      beam.stop(t + 0.42);
+      // Snappy sci-fi dual eye-laser ZAP + crisp plasma crackle + vaporize thump
+      const zap = ctx.createOscillator();
+      zap.type = 'sawtooth';
+      zap.frequency.setValueAtTime(2400, t);
+      zap.frequency.exponentialRampToValueAtTime(240, t + 0.16);
+      zap.frequency.exponentialRampToValueAtTime(115, t + 0.3);
+      const zapFilter = ctx.createBiquadFilter();
+      zapFilter.type = 'bandpass';
+      zapFilter.frequency.setValueAtTime(2600, t);
+      zapFilter.frequency.exponentialRampToValueAtTime(520, t + 0.28);
+      zapFilter.Q.setValueAtTime(2.2, t);
+      const zapGain = ctx.createGain();
+      zapGain.gain.setValueAtTime(0.001, t);
+      zapGain.gain.linearRampToValueAtTime(0.24, t + 0.012);
+      zapGain.gain.exponentialRampToValueAtTime(0.001, t + 0.31);
+      zap.connect(zapFilter);
+      zapFilter.connect(zapGain);
+      zapGain.connect(ctx.destination);
+      zap.start(t);
+      zap.stop(t + 0.33);
 
-      // Sub impact thump on piece vaporize
+      // High crisp laser zing harmonic
+      const zing = ctx.createOscillator();
+      zing.type = 'triangle';
+      zing.frequency.setValueAtTime(3200, t);
+      zing.frequency.exponentialRampToValueAtTime(420, t + 0.14);
+      const zingGain = ctx.createGain();
+      zingGain.gain.setValueAtTime(0.001, t);
+      zingGain.gain.linearRampToValueAtTime(0.14, t + 0.008);
+      zingGain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      zing.connect(zingGain);
+      zingGain.connect(ctx.destination);
+      zing.start(t);
+      zing.stop(t + 0.17);
+
+      // Sub impact punch on piece vaporization
       const sub = ctx.createOscillator();
       sub.type = 'sine';
-      sub.frequency.setValueAtTime(190, t + 0.06);
-      sub.frequency.exponentialRampToValueAtTime(48, t + 0.34);
+      sub.frequency.setValueAtTime(210, t + 0.04);
+      sub.frequency.exponentialRampToValueAtTime(46, t + 0.28);
       const subGain = ctx.createGain();
-      subGain.gain.setValueAtTime(0.001, t + 0.06);
-      subGain.gain.linearRampToValueAtTime(0.24, t + 0.08);
-      subGain.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+      subGain.gain.setValueAtTime(0.001, t + 0.04);
+      subGain.gain.linearRampToValueAtTime(0.24, t + 0.055);
+      subGain.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
       sub.connect(subGain);
       subGain.connect(ctx.destination);
-      sub.start(t + 0.06);
-      sub.stop(t + 0.38);
+      sub.start(t + 0.04);
+      sub.stop(t + 0.32);
       break;
     }
     case 'laserShield':

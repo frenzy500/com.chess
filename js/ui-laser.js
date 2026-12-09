@@ -1,5 +1,398 @@
-/* Laser Chess Live HUD, On-Board Chess.com Classification Badges & Laser Beam VFX */
+/* Laser Chess Live HUD, Coach Dual Eye-Laser System & Chess.com Classification Badges */
 'use strict';
+
+const COACH_ASSET_QUERY = '?v=20261209b';
+const COACH_FUNNY_HOLD_MS = 1000;
+
+const LASER_COACHES = Object.freeze({
+  w: Object.freeze({
+    id: 'levy',
+    name: 'Levy',
+    normalSrc: 'assets/coaches/levy-normal.png' + COACH_ASSET_QUERY,
+    laserSrc: 'assets/coaches/levy-laser.png' + COACH_ASSET_QUERY,
+    eyes: Object.freeze([
+      Object.freeze({ x: 0.398, y: 0.418 }),
+      Object.freeze({ x: 0.586, y: 0.414 })
+    ])
+  }),
+  b: Object.freeze({
+    id: 'mittens',
+    name: 'Mittens',
+    normalSrc: 'assets/coaches/mittens-normal.png' + COACH_ASSET_QUERY,
+    laserSrc: 'assets/coaches/mittens-laser.png' + COACH_ASSET_QUERY,
+    eyes: Object.freeze([
+      Object.freeze({ x: 0.342, y: 0.369 }),
+      Object.freeze({ x: 0.658, y: 0.362 })
+    ])
+  })
+});
+
+const coachLaserVisual = {
+  preloaded: false,
+  firingColor: null,     // 'w' | 'b' while dual eye-lasers are actively firing
+  firingTargetSq: null,  // { r, c } target square being lasered
+  holdColor: null,       // 'w' | 'b' during 1.0s post-fire funny face hold
+  holdTimer: null,
+  permanentColor: null,  // 'w' | 'b' locked on game-over if a King was lasered
+  lastBeamKey: ''
+};
+
+function preloadLaserCoachAssets() {
+  if (coachLaserVisual.preloaded || typeof Image !== 'function') return;
+  coachLaserVisual.preloaded = true;
+  for (const side of ['w', 'b']) {
+    const coach = LASER_COACHES[side];
+    const imgNorm = new Image();
+    imgNorm.src = coach.normalSrc;
+    const imgLaser = new Image();
+    imgLaser.src = coach.laserSrc;
+  }
+}
+
+function resetCoachLaserVisuals() {
+  if (coachLaserVisual.holdTimer) {
+    clearTimeout(coachLaserVisual.holdTimer);
+    coachLaserVisual.holdTimer = null;
+  }
+  coachLaserVisual.firingColor = null;
+  coachLaserVisual.firingTargetSq = null;
+  coachLaserVisual.holdColor = null;
+  coachLaserVisual.permanentColor = null;
+  coachLaserVisual.lastBeamKey = '';
+  if (dom.coachLaserOverlay) {
+    dom.coachLaserOverlay.replaceChildren();
+    dom.coachLaserOverlay.classList.remove('is-active');
+    dom.coachLaserOverlay.classList.add('hidden');
+  }
+  if (dom.topCoachCard) {
+    dom.topCoachCard.classList.remove('is-triggered', 'is-firing');
+  }
+  if (dom.bottomCoachCard) {
+    dom.bottomCoachCard.classList.remove('is-triggered', 'is-firing');
+  }
+}
+
+function getCoachAvatarStateForSide(sideColor) {
+  if (coachLaserVisual.firingColor === sideColor) return 'firing';
+  if (coachLaserVisual.permanentColor === sideColor || coachLaserVisual.holdColor === sideColor) {
+    return 'triggered';
+  }
+  return 'normal';
+}
+
+function computeCoachLaserGeometry(coachRect, sqRect, sideColor) {
+  const coach = LASER_COACHES[sideColor] || LASER_COACHES.w;
+  if (!coachRect || !sqRect || coachRect.width <= 0 || coachRect.height <= 0 || sqRect.width <= 0 || sqRect.height <= 0) {
+    return null;
+  }
+  return {
+    eye1: {
+      x: coachRect.left + coachRect.width * coach.eyes[0].x,
+      y: coachRect.top + coachRect.height * coach.eyes[0].y
+    },
+    eye2: {
+      x: coachRect.left + coachRect.width * coach.eyes[1].x,
+      y: coachRect.top + coachRect.height * coach.eyes[1].y
+    },
+    target: {
+      x: sqRect.left + sqRect.width * 0.5,
+      y: sqRect.top + sqRect.height * 0.5
+    },
+    sqSize: Math.min(sqRect.width, sqRect.height)
+  };
+}
+
+function syncCoachLaserStateFromGame(showHud) {
+  if (!showHud) {
+    resetCoachLaserVisuals();
+    return;
+  }
+  preloadLaserCoachAssets();
+
+  const viewingLive = isViewingLive();
+  const liveLaser = gameState.laser || createInitialLaserMeta();
+  const phase = viewingLive ? liveLaser.phase || 'idle' : 'idle';
+  const ev = liveLaser.lastEvent || null;
+
+  if (viewingLive && phase === 'lasering' && ev?.lasered && ev.laserTargetSq) {
+    if (coachLaserVisual.holdTimer) {
+      clearTimeout(coachLaserVisual.holdTimer);
+      coachLaserVisual.holdTimer = null;
+    }
+    coachLaserVisual.firingColor = ev.moverColor;
+    coachLaserVisual.firingTargetSq = { r: ev.laserTargetSq.r, c: ev.laserTargetSq.c };
+    coachLaserVisual.holdColor = ev.moverColor;
+    coachLaserVisual.permanentColor = null;
+    return;
+  }
+
+  // Transitioned out of active firing -> dissipate beam & start 1.0s funny face hold (or lock on laser_king!)
+  if (coachLaserVisual.firingColor !== null) {
+    const firedBy = coachLaserVisual.firingColor;
+    coachLaserVisual.firingColor = null;
+    coachLaserVisual.firingTargetSq = null;
+    coachLaserVisual.lastBeamKey = '';
+
+    if (gameState.status === 'laser_king') {
+      if (coachLaserVisual.holdTimer) {
+        clearTimeout(coachLaserVisual.holdTimer);
+        coachLaserVisual.holdTimer = null;
+      }
+      coachLaserVisual.permanentColor = ev?.moverColor || firedBy;
+      coachLaserVisual.holdColor = coachLaserVisual.permanentColor;
+    } else {
+      if (coachLaserVisual.holdTimer) clearTimeout(coachLaserVisual.holdTimer);
+      coachLaserVisual.holdColor = firedBy;
+      coachLaserVisual.holdTimer = setTimeout(() => {
+        coachLaserVisual.holdTimer = null;
+        if (
+          coachLaserVisual.holdColor === firedBy &&
+          coachLaserVisual.firingColor === null &&
+          coachLaserVisual.permanentColor !== firedBy
+        ) {
+          coachLaserVisual.holdColor = null;
+          renderCoachAvatars(Boolean(getVariantDef(gameState).laserChess));
+        }
+      }, COACH_FUNNY_HOLD_MS);
+    }
+  } else if (gameState.status === 'laser_king' && ev?.lasered && ev.moverColor) {
+    coachLaserVisual.permanentColor = ev.moverColor;
+    coachLaserVisual.holdColor = ev.moverColor;
+  } else if (gameState.status === 'playing' && coachLaserVisual.permanentColor !== null) {
+    coachLaserVisual.permanentColor = null;
+    coachLaserVisual.holdColor = null;
+  }
+}
+
+function renderSingleCoachCard(cardEl, imgEl, nameEl, sideColor, showHud) {
+  if (!cardEl) return;
+  cardEl.classList.toggle('hidden', !showHud);
+  if (!showHud) {
+    cardEl.classList.remove('is-triggered', 'is-firing');
+    return;
+  }
+  const coach = LASER_COACHES[sideColor] || LASER_COACHES.w;
+  const state = getCoachAvatarStateForSide(sideColor);
+  const isFiring = state === 'firing';
+  const isTriggered = isFiring || state === 'triggered';
+  const wantSrc = isTriggered ? coach.laserSrc : coach.normalSrc;
+
+  if (imgEl) {
+    if (imgEl.dataset.coachSrc !== wantSrc) {
+      imgEl.src = wantSrc;
+      imgEl.dataset.coachSrc = wantSrc;
+    }
+    imgEl.alt = `${coach.name} (${sideColor === 'w' ? 'White' : 'Black'} Coach)`;
+  }
+  if (nameEl) {
+    nameEl.textContent = coach.name;
+  }
+  cardEl.dataset.coachColor = sideColor;
+  cardEl.dataset.coachId = coach.id;
+  cardEl.dataset.coachState = state;
+  cardEl.classList.toggle('is-triggered', isTriggered);
+  cardEl.classList.toggle('is-firing', isFiring);
+}
+
+function renderCoachAvatars(showHud) {
+  const bottomColor = boardFlipped ? 'b' : 'w';
+  const topColor = bottomColor === 'w' ? 'b' : 'w';
+  renderSingleCoachCard(dom.topCoachCard, dom.topCoachImg, dom.topCoachName, topColor, showHud);
+  renderSingleCoachCard(dom.bottomCoachCard, dom.bottomCoachImg, dom.bottomCoachName, bottomColor, showHud);
+}
+
+function renderCoachLaserOverlay(showHud) {
+  const overlay = dom.coachLaserOverlay;
+  if (!overlay) return;
+
+  if (!showHud || !coachLaserVisual.firingColor || !coachLaserVisual.firingTargetSq || !dom.board) {
+    overlay.replaceChildren();
+    overlay.classList.remove('is-active');
+    overlay.classList.add('hidden');
+    return;
+  }
+
+  const firingColor = coachLaserVisual.firingColor;
+  const targetSq = coachLaserVisual.firingTargetSq;
+  const bottomColor = boardFlipped ? 'b' : 'w';
+  const coachImg = bottomColor === firingColor ? dom.bottomCoachImg : dom.topCoachImg;
+  const sqEl = dom.board.querySelector(`.square[data-r="${targetSq.r}"][data-c="${targetSq.c}"]`);
+
+  if (
+    !coachImg ||
+    !sqEl ||
+    typeof coachImg.getBoundingClientRect !== 'function' ||
+    typeof sqEl.getBoundingClientRect !== 'function'
+  ) {
+    overlay.replaceChildren();
+    overlay.classList.remove('is-active');
+    overlay.classList.add('hidden');
+    return;
+  }
+
+  const geom = computeCoachLaserGeometry(
+    coachImg.getBoundingClientRect(),
+    sqEl.getBoundingClientRect(),
+    firingColor
+  );
+  if (!geom) {
+    overlay.replaceChildren();
+    overlay.classList.remove('is-active');
+    overlay.classList.add('hidden');
+    return;
+  }
+
+  const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280;
+  const vh = (typeof window !== 'undefined' && window.innerHeight) || 800;
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const mk = (tag, attrs) => {
+    const n = document.createElementNS(svgNs, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    return n;
+  };
+
+  overlay.setAttribute('viewBox', `0 0 ${vw} ${vh}`);
+  overlay.setAttribute('width', String(vw));
+  overlay.setAttribute('height', String(vh));
+
+  const frag = document.createDocumentFragment();
+  const defs = mk('defs', {});
+
+  const blurFilter = mk('filter', {
+    id: 'coach-laser-blur',
+    x: '-40%',
+    y: '-40%',
+    width: '180%',
+    height: '180%'
+  });
+  blurFilter.appendChild(mk('feGaussianBlur', { stdDeviation: '5.5' }));
+  defs.appendChild(blurFilter);
+
+  const eyeGrad = mk('radialGradient', { id: 'coach-eye-grad' });
+  eyeGrad.appendChild(mk('stop', { offset: '0%', 'stop-color': '#ffffff', 'stop-opacity': '1' }));
+  eyeGrad.appendChild(mk('stop', { offset: '42%', 'stop-color': '#ff3b3b', 'stop-opacity': '0.95' }));
+  eyeGrad.appendChild(mk('stop', { offset: '100%', 'stop-color': '#ff0000', 'stop-opacity': '0' }));
+  defs.appendChild(eyeGrad);
+
+  const impactGrad = mk('radialGradient', { id: 'coach-impact-grad' });
+  impactGrad.appendChild(mk('stop', { offset: '0%', 'stop-color': '#ffffff', 'stop-opacity': '1' }));
+  impactGrad.appendChild(mk('stop', { offset: '26%', 'stop-color': '#ffe8e8', 'stop-opacity': '0.98' }));
+  impactGrad.appendChild(mk('stop', { offset: '52%', 'stop-color': '#ff1a1a', 'stop-opacity': '0.88' }));
+  impactGrad.appendChild(mk('stop', { offset: '82%', 'stop-color': '#ff0000', 'stop-opacity': '0.32' }));
+  impactGrad.appendChild(mk('stop', { offset: '100%', 'stop-color': '#ff0000', 'stop-opacity': '0' }));
+  defs.appendChild(impactGrad);
+
+  frag.appendChild(defs);
+
+  const { eye1, eye2, target, sqSize } = geom;
+
+  // 1. Wide crimson outer glow beams (blurred)
+  for (const eye of [eye1, eye2]) {
+    frag.appendChild(
+      mk('line', {
+        x1: eye.x.toFixed(1),
+        y1: eye.y.toFixed(1),
+        x2: target.x.toFixed(1),
+        y2: target.y.toFixed(1),
+        stroke: '#ff1a1a',
+        'stroke-width': '14',
+        'stroke-linecap': 'round',
+        opacity: '0.92',
+        filter: 'url(#coach-laser-blur)'
+      })
+    );
+  }
+
+  // 2. Crisp vivid crimson inner halo
+  for (const eye of [eye1, eye2]) {
+    frag.appendChild(
+      mk('line', {
+        x1: eye.x.toFixed(1),
+        y1: eye.y.toFixed(1),
+        x2: target.x.toFixed(1),
+        y2: target.y.toFixed(1),
+        stroke: '#ff2424',
+        'stroke-width': '7.6',
+        'stroke-linecap': 'round',
+        opacity: '0.96'
+      })
+    );
+  }
+
+  // 3. Blazing pure-white laser cores
+  for (const eye of [eye1, eye2]) {
+    frag.appendChild(
+      mk('line', {
+        x1: eye.x.toFixed(1),
+        y1: eye.y.toFixed(1),
+        x2: target.x.toFixed(1),
+        y2: target.y.toFixed(1),
+        stroke: '#ffffff',
+        'stroke-width': '3.6',
+        'stroke-linecap': 'round'
+      })
+    );
+  }
+
+  // 4. Eye-origin red/white flares
+  for (const eye of [eye1, eye2]) {
+    frag.appendChild(
+      mk('circle', {
+        cx: eye.x.toFixed(1),
+        cy: eye.y.toFixed(1),
+        r: '9.5',
+        fill: 'url(#coach-eye-grad)'
+      })
+    );
+    frag.appendChild(
+      mk('circle', {
+        cx: eye.x.toFixed(1),
+        cy: eye.y.toFixed(1),
+        r: '3.2',
+        fill: '#ffffff'
+      })
+    );
+  }
+
+  // 5. White-hot / crimson radial impact blast centered on the target square
+  const blastR = Math.max(24, sqSize * 0.68);
+  const coreR = Math.max(8, sqSize * 0.22);
+  frag.appendChild(
+    mk('circle', {
+      cx: target.x.toFixed(1),
+      cy: target.y.toFixed(1),
+      r: blastR.toFixed(1),
+      fill: 'url(#coach-impact-grad)'
+    })
+  );
+  frag.appendChild(
+    mk('circle', {
+      cx: target.x.toFixed(1),
+      cy: target.y.toFixed(1),
+      r: coreR.toFixed(1),
+      fill: '#ffffff',
+      opacity: '0.96'
+    })
+  );
+
+  overlay.replaceChildren(frag);
+  overlay.classList.remove('hidden');
+
+  const beamKey = `${firingColor}:${targetSq.r},${targetSq.c}:${gameState.moveHistory.length}`;
+  if (coachLaserVisual.lastBeamKey !== beamKey) {
+    coachLaserVisual.lastBeamKey = beamKey;
+    overlay.classList.remove('is-active');
+    if (typeof overlay.getBoundingClientRect === 'function') {
+      overlay.getBoundingClientRect();
+    }
+    overlay.classList.add('is-active');
+  }
+}
+
+function updateCoachLaserOverlayOnViewportChange() {
+  if (!coachLaserVisual.firingColor || !coachLaserVisual.firingTargetSq) return;
+  renderCoachLaserOverlay(true);
+}
 
 function buildLaserBadgeSvg(classification, size = 22) {
   const info = getLaserClassificationInfo(classification);
@@ -216,15 +609,9 @@ function renderLaserBoardOverlays() {
     }
   }
 
-  // 3. Laser Beam + Vaporize Impact VFX during 'lasering' phase (Rule 6.3)
+  // 3. Piece Vaporization Impact VFX during 'lasering' phase (Coach Dual Eye-Lasers fire on #coach-laser-overlay)
   if (viewingLive && phase === 'lasering' && activeEvent?.lasered && activeEvent.laserTargetSq) {
     const tPos = laserSquareToBoardPct(activeEvent.laserTargetSq);
-
-    const beam = document.createElement('div');
-    beam.className = 'laser-beam-strike';
-    beam.style.left = `${tPos.centerXPct}%`;
-    beam.style.height = `${tPos.centerYPct}%`;
-    frag.appendChild(beam);
 
     const impact = document.createElement('div');
     impact.className = 'laser-impact-burst';
@@ -232,7 +619,7 @@ function renderLaserBoardOverlays() {
     impact.style.top = `${tPos.topPct}%`;
     frag.appendChild(impact);
 
-    // Also tag the piece DOM node on the board so it shakes & vaporizes!
+    // Tag the victim piece DOM node on the board so it shakes & vaporizes right as the dual beams peak!
     if (dom.board) {
       const victimSqEl = dom.board.querySelector(
         `.square[data-r="${activeEvent.laserTargetSq.r}"][data-c="${activeEvent.laserTargetSq.c}"]`
@@ -356,7 +743,10 @@ function renderLaserHud() {
     document.body.classList.toggle('laser-mode', showHud);
   }
 
+  syncCoachLaserStateFromGame(showHud);
+  renderCoachAvatars(showHud);
   renderLaserBoardOverlays();
+  renderCoachLaserOverlay(showHud);
 
   if (!dom.laserHud) return;
   dom.laserHud.classList.toggle('hidden', !showHud);
