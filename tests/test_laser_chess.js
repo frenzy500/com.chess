@@ -117,10 +117,10 @@ console.log('2. Testing all 11 Chess.com Game Review classifications & exact 6-t
     brilliant: 1,
     great: 1,
     best: 1,
-    book: 1,
     forced: 1,
     excellent: 2,
     good: 3,
+    book: 3,
     inaccuracy: 4,
     mistake: 5,
     miss: 5,
@@ -329,6 +329,17 @@ console.log('3. Testing Move 1 immunity, independent benchmarks, safe tiers & la
   assert.strictEqual(st.board[5][7], null, 'Lasered Knight on h3 must disappear from board');
   assert.strictEqual(st.laser.w.benchmarkTier, 5, 'Benchmark updates to 5 even when lasered');
   assert.strictEqual(st.laser.bookBroken, true);
+
+  // Book (Tier 3) -> Good (Tier 3) must NOT laser, and Book (Tier 3) -> Inaccuracy (Tier 4) MUST laser!
+  let bkSt = app.createInitialState('laser');
+  bkSt = playAndSettle(bkSt, 'e2', 'e4', 'book').settled;
+  assert.strictEqual(bkSt.laser.w.benchmarkTier, 3, 'Book sets benchmark to Tier 3 (same as Good)');
+  bkSt = playAndSettle(bkSt, 'e7', 'e5', 'book').settled;
+  const goodAfterBook = playAndSettle(bkSt, 'g1', 'f3', 'good');
+  assert.strictEqual(goodAfterBook.event.lasered, false, 'Good move after Book must NOT fire laser');
+  bkSt = goodAfterBook.settled;
+  const inaccAfterBook = playAndSettle(bkSt, 'b8', 'a6', 'inaccuracy');
+  assert.strictEqual(inaccAfterBook.event.lasered, true, 'Inaccuracy (Tier 4) after Book (Tier 3) MUST fire laser');
 }
 console.log('   PASS: Move 1 immunity, per-player benchmarks & tier-drop lasering verified!');
 
@@ -699,13 +710,13 @@ async function runRuntimeIntegrationTests() {
   `);
   assert.strictEqual(guest.__get('premoveQueue.length'), 1);
 
-  // Resolve White Move 1 grade as 'book' (Tier 1)
-  host.__pendingGradeResolve({ classification: 'book', label: 'Book', tier: 1, epLoss: 0 });
+  // Resolve White Move 1 grade as 'book' (Tier 3)
+  host.__pendingGradeResolve({ classification: 'book', label: 'Book', tier: 3, epLoss: 0 });
   await p1;
 
   assert.strictEqual(host.__get('gameState.laser.phase'), 'idle', 'Host settled Move 1');
   assert.strictEqual(host.__get('clockState.running'), true, 'Opponent clock resumes ONLY after settlement');
-  assert.strictEqual(host.__get('gameState.laser.w.benchmarkTier'), 1);
+  assert.strictEqual(host.__get('gameState.laser.w.benchmarkTier'), 3);
   assert.strictEqual(
     host.__get('gameState.historyFrames[1].meta.laserGrade.classification'),
     'book',

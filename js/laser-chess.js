@@ -40,7 +40,7 @@ const LASER_CLASSIFICATIONS = Object.freeze({
     key: 'book',
     label: 'Book',
     symbol: 'Bk',
-    tier: 1,
+    tier: 3,
     shieldGrant: 0,
     bg: '#a88865',
     ring: '#816547',
@@ -121,7 +121,7 @@ const LASER_CLASSIFICATIONS = Object.freeze({
 const LASER_TIER_NAMES = Object.freeze({
   1: 'Tier 1 (Top)',
   2: 'Tier 2 (Excellent)',
-  3: 'Tier 3 (Good)',
+  3: 'Tier 3 (Good / Book)',
   4: 'Tier 4 (Inaccuracy)',
   5: 'Tier 5 (Mistake / Miss)',
   6: 'Tier 6 (Blunder)'
