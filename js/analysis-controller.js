@@ -1,7 +1,7 @@
 /* Unified Auto-Variant Game Analysis, Full Game Review & Secret "lol" Live Arrows */
 'use strict';
 
-const ANALYSIS_ASSET_QUERY = '?v=20261205d';
+const ANALYSIS_ASSET_QUERY = '?v=20261209a';
 
 const analysisState = {
   enabled: false,          // Explicit Analysis Mode (Eval Bar + Top 3 Lines + Best Arrows + Game Review)
@@ -56,6 +56,7 @@ function isSecretAssistActive() {
   if (!isSecretEvalVisible()) return false;
   if (gameState.status !== 'playing') return false;
   if (!isViewingLive()) return false;
+  if (typeof isLaserResolvingNow === 'function' && isLaserResolvingNow()) return false;
   if (net.mode === 'online' && gameState.turn !== net.myColor) return false;
   const vDef = getVariantDef(gameState);
   if (vDef.diceChess && (!gameState.dice || gameState.dice.rolled === false || gameState.dice.noLegalMoves)) {
@@ -66,14 +67,14 @@ function isSecretAssistActive() {
 
 function getAnalysisEngineKind(variant) {
   const v = variant || 'standard';
-  if (v === 'standard') return 'sf19';
+  if (v === 'standard' || v === 'laser') return 'sf19';
   if (v === 'crazyhouse') return 'sfmv';
   return 'apex';
 }
 
 function getAnalysisEngineDisplayName(variant) {
   const v = variant || 'standard';
-  if (v === 'standard') return 'Stockfish 19';
+  if (v === 'standard' || v === 'laser') return 'Stockfish 19';
   if (v === 'crazyhouse') return 'Stockfish ZH';
   if (v === 'cannibal') return 'Apex Cannibal';
   if (v === 'schrodinger') return 'Apex Quantum';
@@ -492,8 +493,26 @@ function applyAnalysisResult(res, turnColor) {
 function triggerLiveAnalysisIfNeeded() {
   if (!analysisState.enabled || net.mode === 'editor') return;
   if (analysisState.review.running) return;
+  if (typeof isLaserResolvingNow === 'function' && isLaserResolvingNow()) return;
 
   const state = buildStateAtPly(viewPly);
+  if (typeof isLaserChessState === 'function' && isLaserChessState(state)) {
+    const kCaps = getLaserKingCaptureMoves(state, state.turn);
+    if (kCaps.length > 0) {
+      analysisState.analyzing = false;
+      analysisState.engineLabel = 'Stockfish 19';
+      analysisState.depth = 1;
+      const sign = state.turn === 'w' ? 1 : -1;
+      analysisState.evalCp = 29000 * sign;
+      analysisState.mateIn = 1 * sign;
+      analysisState.bestArrow = buildArrowFromResolvedMove(kCaps[0], state.turn);
+      analysisState.secondArrow = null;
+      analysisState.lines = [{ uci: '', move: kCaps[0], evalCp: analysisState.evalCp, mateIn: analysisState.mateIn, pvText: 'Capture King!' }];
+      renderAnalysisUI();
+      if (typeof renderArrowsOverlay === 'function') renderArrowsOverlay();
+      return;
+    }
+  }
   const posKey = `${state.variant}|${viewPly}|${computePositionKey(state)}`;
   if (posKey === analysisState.lastAnalyzedKey && !analysisState.analyzing) {
     renderAnalysisUI();
@@ -637,6 +656,25 @@ function triggerSecretAssistIfNeeded() {
   // On opponent's turn in hidden-board modes (Fog / Premove), keep last known eval without peeking
   if (!showArrow && (vDef.fogOfWar || vDef.premoveChess)) {
     return;
+  }
+
+  // Wait for Laser Chess grading/animation to settle before running secret assist
+  if (typeof isLaserResolvingNow === 'function' && isLaserResolvingNow()) {
+    return;
+  }
+
+  // Mandatory King Capture in Laser Chess -> point straight at capturing the exposed King!
+  if (typeof isLaserChessState === 'function' && isLaserChessState(gameState)) {
+    const kCaps = getLaserKingCaptureMoves(gameState, gameState.turn);
+    if (kCaps.length > 0) {
+      const sign = gameState.turn === 'w' ? 1 : -1;
+      analysisState.evalCp = 29000 * sign;
+      analysisState.mateIn = 1 * sign;
+      analysisState.secretArrow = showArrow ? buildArrowFromResolvedMove(kCaps[0], gameState.turn) : null;
+      renderEvalBar();
+      if (typeof renderArrowsOverlay === 'function') renderArrowsOverlay();
+      return;
+    }
   }
 
   const viewerColor = net.mode === 'online' ? net.myColor : gameState.turn;

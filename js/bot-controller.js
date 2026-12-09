@@ -1,7 +1,7 @@
 /* Unified Bot Match Controller: Tier-1 Stockfish WASM (UCI) + Tier-2 Variant Worker */
 'use strict';
 
-const BOT_ASSET_QUERY = '?v=20261205d';
+const BOT_ASSET_QUERY = '?v=20261209a';
 
 function isBotModeActive() {
   return net.mode === 'bot' && Boolean(botRuntime.active);
@@ -32,6 +32,7 @@ function stopActiveBotSearch() {
 
 function stopBotMatch() {
   stopActiveBotSearch();
+  if (typeof stopLaserEngineWork === 'function') stopLaserEngineWork();
   if (typeof setAnalysisModeEnabled === 'function' && typeof analysisState !== 'undefined' && analysisState.enabled) {
     setAnalysisModeEnabled(false);
   }
@@ -147,6 +148,9 @@ function startBotMatch(isRematch = false) {
   clockState.running = false;
   premoveQueue = [];
   clearBoardTransientUI();
+  if (typeof resetLaserRuntimeForNewMatch === 'function') {
+    resetLaserRuntimeForNewMatch();
+  }
   setGameFeedback('');
 
   if (!isRematch && botConfig.customState) {
@@ -169,12 +173,16 @@ function startBotMatch(isRematch = false) {
   if (!isRematch && typeof scrollBoardIntoViewOnMobile === 'function') {
     scrollBoardIntoViewOnMobile();
   }
+  if (typeof preEvaluateLaserPositionIfNeeded === 'function') {
+    preEvaluateLaserPositionIfNeeded(gameState);
+  }
   scheduleBotActionIfNeeded();
 }
 
 function handleBotResign() {
   if (net.mode !== 'bot' || gameState.status !== 'playing') return;
   stopActiveBotSearch();
+  if (typeof stopLaserEngineWork === 'function') stopLaserEngineWork();
   if (typeof setAnalysisModeEnabled === 'function' && typeof analysisState !== 'undefined' && analysisState.enabled) {
     setAnalysisModeEnabled(false);
   }
@@ -422,11 +430,18 @@ function commitBotResolvedMove(reqId, move, meta = {}) {
     }
 
     const prevState = gameState;
+    const isLaserVar = Boolean(getVariantDef(gameState).laserChess);
+    let matchedMove = null;
     let next = null;
     if (move && move.isDrop) {
       next = tryMakeDrop(gameState, move.dropType, move.to);
     } else if (move && move.from && move.to) {
-      next = tryMakeMove(gameState, move.from, move.to, move.promotion || null);
+      if (isLaserVar && typeof findMatchedLegalMove === 'function') {
+        matchedMove = findMatchedLegalMove(gameState, move.from, move.to, move.promotion || null);
+        next = matchedMove ? applyMove(gameState, matchedMove) : null;
+      } else {
+        next = tryMakeMove(gameState, move.from, move.to, move.promotion || null);
+      }
     }
 
     // Defensive rescue if chosen move didn't validate
@@ -434,9 +449,10 @@ function commitBotResolvedMove(reqId, move, meta = {}) {
       const legal = getAllLegalMoves(gameState, botRuntime.botColor);
       if (legal.length > 0) {
         const fb = legal[0];
+        matchedMove = fb;
         next = fb.isDrop
           ? tryMakeDrop(gameState, fb.dropType, fb.to)
-          : tryMakeMove(gameState, fb.from, fb.to, fb.promotion || null);
+          : applyMove(gameState, fb);
       } else if (getVariantDef(gameState).premoveChess) {
         next = applyPremovePassTurn(gameState);
       }
@@ -463,6 +479,14 @@ function commitBotResolvedMove(reqId, move, meta = {}) {
     }
     if (getVariantDef(gameState).premoveChess && gameState.status !== 'playing') {
       premoveOutcomeNotice = '';
+    }
+
+    if (isLaserVar && typeof beginLaserMoveResolution === 'function') {
+      if (gameState.status === 'playing') {
+        playMoveFeedbackSound(prevState, gameState, false);
+      }
+      beginLaserMoveResolution(prevState, gameState, matchedMove, { wasAtLive });
+      return;
     }
 
     playMoveFeedbackSound(prevState, gameState, false);
@@ -501,9 +525,21 @@ function scheduleBotActionIfNeeded() {
   }
 
   if (gameState.status !== 'playing' || gameState.turn !== botRuntime.botColor) return;
+  if (typeof isLaserResolvingNow === 'function' && isLaserResolvingNow()) return;
   if (botRuntime.thinking) return;
 
   const vDef = getVariantDef(gameState);
+
+  // Laser Chess: if opponent's King is exposed & capturable, immediately capture it! (Rule 4)
+  if (vDef.laserChess && typeof getLaserKingCaptureMoves === 'function') {
+    const kCaps = getLaserKingCaptureMoves(gameState, botRuntime.botColor);
+    if (kCaps.length > 0) {
+      const reqId = ++botRuntime.reqId;
+      botRuntime.thinking = true;
+      commitBotMove(reqId, kCaps[0], getNowMs(), { depth: 1 });
+      return;
+    }
+  }
 
   // Dice Chess: Bot rolls its dice with natural visual pacing first!
   if (vDef.diceChess) {

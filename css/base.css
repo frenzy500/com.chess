@@ -70,6 +70,10 @@
   --var-premove-border: #764c2a;
   --var-premove-fg: #f3a15f;
 
+  --var-laser-bg: #3b1e29;
+  --var-laser-border: #78364e;
+  --var-laser-fg: #f4729e;
+
   --board-size: min(75vh, calc(100vw - 410px), 660px);
 }
 

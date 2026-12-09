@@ -216,6 +216,12 @@ function cacheDom() {
   dom.schrodingerBar = document.getElementById('schrodinger-bar');
   dom.schrodingerSides = document.getElementById('schrodinger-sides');
 
+  dom.laserVfxLayer = document.getElementById('laser-vfx-layer');
+  dom.laserHud = document.getElementById('laser-hud');
+  dom.laserPhaseBadge = document.getElementById('laser-phase-badge');
+  dom.laserSides = document.getElementById('laser-sides');
+  dom.laserEventBanner = document.getElementById('laser-event-banner');
+
   dom.premovePrivacyOverlay = document.getElementById('premove-privacy-overlay');
   dom.premovePrivacyTitle = document.getElementById('premove-privacy-title');
   dom.premoveRevealBtn = document.getElementById('premove-reveal-btn');
@@ -476,10 +482,12 @@ function initUI() {
         setMobileTab('play');
       } else {
         clearBoardTransientUI();
+        if (typeof resetLaserRuntimeForNewMatch === 'function') resetLaserRuntimeForNewMatch();
         gameState = createInitialState(v);
         viewPly = 0;
         syncSetupPanelUI();
         renderAll();
+        if (typeof preEvaluateLaserPositionIfNeeded === 'function') preEvaluateLaserPositionIfNeeded(gameState);
         scrollBoardIntoViewOnMobile();
       }
     });
@@ -659,10 +667,12 @@ function initUI() {
       setupConfig.variant = v;
       setupConfig.customState = null;
       clearBoardTransientUI();
+      if (typeof resetLaserRuntimeForNewMatch === 'function') resetLaserRuntimeForNewMatch();
       gameState = createInitialState(v);
       viewPly = 0;
       syncSetupPanelUI();
       renderAll();
+      if (typeof preEvaluateLaserPositionIfNeeded === 'function') preEvaluateLaserPositionIfNeeded(gameState);
     });
   }
 
@@ -938,6 +948,7 @@ function initUI() {
   const resetLocalBoard = () => {
     if (net.mode === 'online') return;
     clearBoardTransientUI();
+    if (typeof resetLaserRuntimeForNewMatch === 'function') resetLaserRuntimeForNewMatch();
     if (setupConfig.customState) {
       gameState = createCustomState(setupConfig.customState);
     } else {
@@ -946,6 +957,7 @@ function initUI() {
     }
     viewPly = 0;
     renderAll();
+    if (typeof preEvaluateLaserPositionIfNeeded === 'function') preEvaluateLaserPositionIfNeeded(gameState);
   };
 
   const toggleBoardFlip = () => {
@@ -1367,6 +1379,28 @@ if (typeof module !== 'undefined' && module.exports) {
     setAnalysisModeEnabled,
     loadImportedPgnOrFen,
     openPgnImportModal,
-    closePgnImportModal
+    closePgnImportModal,
+    LASER_CLASSIFICATIONS,
+    LASER_TIER_NAMES,
+    getLaserClassificationInfo,
+    getLaserTier,
+    isLaserChessState,
+    isLaserResolvingState,
+    createInitialLaserMeta,
+    cloneLaserMeta,
+    isLaserBookPosition,
+    laserCpToExpectedPoints,
+    getLaserKingCaptureMoves,
+    findKingSquareOnBoard,
+    detectLaserBrilliantSacrifice,
+    classifyLaserMove,
+    getLaserTargetSquareForMove,
+    computeLaserResolutionEvent,
+    applyLaserSettlementToState,
+    laserRuntime,
+    isLaserResolvingNow,
+    stopLaserEngineWork,
+    resetLaserRuntimeForNewMatch,
+    beginLaserMoveResolution
   };
 }

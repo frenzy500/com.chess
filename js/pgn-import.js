@@ -12,6 +12,7 @@ function normalizeImportedVariantName(raw) {
   if (s.includes('dice')) return 'dice';
   if (s.includes('schr')) return 'schrodinger';
   if (s.includes('premove')) return 'premove';
+  if (s.includes('laser')) return 'laser';
   return null;
 }
 

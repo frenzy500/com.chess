@@ -109,6 +109,16 @@ const VARIANT_DEFS = {
     fogOfWar: false,
     royalCaptureWins: true,
     premoveChess: true
+  },
+  laser: {
+    name: 'Laser Chess',
+    shortName: 'Laser',
+    description: 'Standard Stockfish grades every move with Chess.com tiers. Drop below your previous move tier and your piece gets lasered! Brilliant (+2) & Great (+1) grant Shield protection.',
+    allowSelfCapture: false,
+    allowDrops: false,
+    fogOfWar: false,
+    royalCaptureWins: false,
+    laserChess: true
   }
 };
 

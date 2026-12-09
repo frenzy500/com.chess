@@ -263,6 +263,7 @@ function serializeAuthoritativeState(state) {
       : null,
     dice: cloneDiceState(state.dice),
     schrodinger: cloneSchrodingerMeta(state.schrodinger),
+    laser: cloneLaserMeta(state.laser),
     historyFrames: (state.historyFrames || []).map((f) => ({
       board: f.board,
       turn: f.turn,
@@ -274,6 +275,7 @@ function serializeAuthoritativeState(state) {
       secretQueens: f.secretQueens || null,
       dice: cloneDiceState(f.dice),
       schrodinger: cloneSchrodingerMeta(f.schrodinger),
+      laser: cloneLaserMeta(f.laser),
       meta: f.meta || null
     }))
   };
@@ -566,6 +568,7 @@ function validateAndHydrateState(raw) {
     'playing',
     'checkmate',
     'king_captured',
+    'laser_king',
     'no_moves',
     'stalemate',
     'draw_50',
@@ -689,6 +692,7 @@ function validateAndHydrateState(raw) {
         },
         dice: cleanVariant === 'dice' ? cleanDiceObj(f.dice) : null,
         schrodinger: cleanVariant === 'schrodinger' ? cleanSchrodingerObj(f.schrodinger) : null,
+        laser: cleanVariant === 'laser' ? cloneLaserMeta(f.laser) || createInitialLaserMeta() : null,
         fogVisible:
           isFogMasked && Array.isArray(f.fogVisible)
             ? f.fogVisible.slice(0, 64).filter(isValidCoordKey)
@@ -731,7 +735,38 @@ function validateAndHydrateState(raw) {
                   : null,
                 plannedTo: isValidCoordObj(f.meta.plannedTo)
                   ? { r: f.meta.plannedTo.r, c: f.meta.plannedTo.c }
-                  : null
+                  : null,
+                laserGrade:
+                  f.meta.laserGrade && typeof f.meta.laserGrade === 'object'
+                    ? {
+                        classification:
+                          typeof f.meta.laserGrade.classification === 'string'
+                            ? f.meta.laserGrade.classification.slice(0, 24)
+                            : 'good',
+                        label:
+                          typeof f.meta.laserGrade.label === 'string'
+                            ? f.meta.laserGrade.label.slice(0, 32)
+                            : 'Good',
+                        tier: Number.isFinite(f.meta.laserGrade.tier)
+                          ? Math.max(1, Math.min(6, Math.floor(f.meta.laserGrade.tier)))
+                          : null,
+                        lasered: Boolean(f.meta.laserGrade.lasered),
+                        shieldUsed: Boolean(f.meta.laserGrade.shieldUsed),
+                        shieldEarned: Number.isFinite(f.meta.laserGrade.shieldEarned)
+                          ? Math.max(0, Math.min(2, Math.floor(f.meta.laserGrade.shieldEarned)))
+                          : 0,
+                        reason:
+                          typeof f.meta.laserGrade.reason === 'string'
+                            ? f.meta.laserGrade.reason.slice(0, 32)
+                            : 'safe',
+                        laserTargetSq: isValidCoordObj(f.meta.laserGrade.laserTargetSq)
+                          ? { r: f.meta.laserGrade.laserTargetSq.r, c: f.meta.laserGrade.laserTargetSq.c }
+                          : null,
+                        badgeSq: isValidCoordObj(f.meta.laserGrade.badgeSq)
+                          ? { r: f.meta.laserGrade.badgeSq.r, c: f.meta.laserGrade.badgeSq.c }
+                          : null
+                      }
+                    : null
               }
             : null
       });
@@ -790,7 +825,8 @@ function validateAndHydrateState(raw) {
     premoveMasked: isPremoveMasked,
     secretQueens: cleanSecretQueens,
     dice: cleanVariant === 'dice' ? cleanDiceObj(raw.dice) : null,
-    schrodinger: cleanVariant === 'schrodinger' ? cleanSchrodingerObj(raw.schrodinger) : null
+    schrodinger: cleanVariant === 'schrodinger' ? cleanSchrodingerObj(raw.schrodinger) : null,
+    laser: cleanVariant === 'laser' ? cloneLaserMeta(raw.laser) || createInitialLaserMeta() : null
   };
 
   if (hydrated.historyFrames.length === 0) {

@@ -379,8 +379,9 @@ function renderSingleClock(el, color) {
   const ms = getLiveClockMs(color);
   el.textContent = formatClockText(ms);
 
+  const isLaserPaused = typeof isLaserResolvingNow === 'function' && isLaserResolvingNow();
   const isActive =
-    gameState.status === 'playing' && !opponentDisconnected && gameState.turn === color;
+    gameState.status === 'playing' && !opponentDisconnected && !isLaserPaused && gameState.turn === color;
   el.classList.toggle('active', isActive && ms > 20000);
   el.classList.toggle('low-time', (isActive && ms <= 20000) || ms <= 0);
 }
@@ -533,9 +534,11 @@ function renderPlayerBars() {
     setEloElement(dom.bottomElo, bottomLabel);
   }
 
+  const isLaserPaused = typeof isLaserResolvingNow === 'function' && isLaserResolvingNow();
   const activeGame =
     gameState.status === 'playing' &&
     !opponentDisconnected &&
+    !isLaserPaused &&
     net.mode !== 'waiting' &&
     net.mode !== 'setup' &&
     net.mode !== 'bot_setup';
@@ -775,7 +778,40 @@ function renderStatusAndControls() {
     statusText = 'Secret Queen Setup: choose your hidden Queen pawn!';
   } else if (gameState.status === 'playing') {
     const sideLabel = gameState.turn === 'w' ? 'White' : 'Black';
-    if (net.mode === 'bot' && botRuntime.thinking && gameState.turn === botRuntime.botColor) {
+    const laserPhase = vDef.laserChess ? gameState.laser?.phase || 'idle' : 'idle';
+    const laserExposedKing =
+      vDef.laserChess &&
+      laserPhase === 'idle' &&
+      typeof getLaserKingCaptureMoves === 'function' &&
+      getLaserKingCaptureMoves(gameState, gameState.turn).length > 0;
+    const premoveSuffix =
+      (net.mode === 'online' || net.mode === 'bot') && premoveQueue.length > 0
+        ? premoveQueue.length === 1
+          ? ' • 1 premove queued'
+          : ` • ${premoveQueue.length} premoves queued`
+        : '';
+
+    if (vDef.laserChess && laserPhase === 'grading') {
+      statusText = 'Stockfish grading move (clocks paused)...' + premoveSuffix;
+    } else if (vDef.laserChess && laserPhase === 'lasering') {
+      statusText = 'Laser firing!' + premoveSuffix;
+      dom.statusBanner.classList.add('in-check');
+    } else if (vDef.laserChess && laserPhase === 'revealing' && gameState.laser?.lastEvent) {
+      const ev = gameState.laser.lastEvent;
+      if (ev.lasered) {
+        statusText = `${ev.label} — Laser incoming!${premoveSuffix}`;
+        dom.statusBanner.classList.add('in-check');
+      } else if (ev.shieldUsed) {
+        statusText = `${ev.label} — Shield absorbed laser!${premoveSuffix}`;
+      } else if (ev.shieldEarned > 0) {
+        statusText = `${ev.label}! +${ev.shieldEarned} Shield${premoveSuffix}`;
+      } else {
+        statusText = `${ev.label}!${premoveSuffix}`;
+      }
+    } else if (laserExposedKing) {
+      statusText = `${sideLabel} to move — Capture exposed King or lose!${premoveSuffix}`;
+      dom.statusBanner.classList.add('in-check');
+    } else if (net.mode === 'bot' && botRuntime.thinking && gameState.turn === botRuntime.botColor) {
       statusText = `${botRuntime.engineName} (${botRuntime.elo}) is thinking...`;
     } else if (vDef.premoveChess) {
       if (net.mode === 'online' || net.mode === 'bot') {
@@ -810,16 +846,11 @@ function renderStatusAndControls() {
           : net.mode === 'bot'
             ? `${botRuntime.engineName}'s turn`
             : "Opponent's turn";
-      statusText = `${turnText} (${sideLabel})`;
-      if (premoveQueue.length === 1) {
-        statusText += ' • 1 premove queued';
-      } else if (premoveQueue.length > 1) {
-        statusText += ` • ${premoveQueue.length} premoves queued`;
-      }
+      statusText = `${turnText} (${sideLabel})${premoveSuffix}`;
     } else {
       statusText = `${sideLabel} to move`;
     }
-    if (gameState.inCheck && !vDef.royalCaptureWins) {
+    if (gameState.inCheck && !vDef.royalCaptureWins && !laserExposedKing && laserPhase === 'idle') {
       statusText += ' — Check!';
       dom.statusBanner.classList.add('in-check');
     }
@@ -828,6 +859,12 @@ function renderStatusAndControls() {
     const winLabel = gameState.winner === 'w' ? 'White' : 'Black';
     if (gameState.status === 'checkmate') {
       statusText = `Checkmate — ${winLabel} wins!`;
+    } else if (gameState.status === 'laser_king') {
+      const loserLabel = gameState.winner === 'w' ? 'Black' : 'White';
+      const missedCap = gameState.laser?.lastEvent?.reason === 'missed_king_capture';
+      statusText = missedCap
+        ? `${loserLabel} missed King capture — King lasered! ${winLabel} wins!`
+        : `${loserLabel}'s King was lasered — ${winLabel} wins!`;
     } else if (gameState.status === 'king_captured') {
       statusText = `King captured — ${winLabel} wins!`;
     } else if (gameState.status === 'no_moves') {
@@ -1064,6 +1101,41 @@ function renderMoveHistory() {
     num.className = 'move-num';
     num.textContent = `${Math.floor(i / 2) + 1}.`;
 
+    const appendMoveGradeBadge = (el, ply, hidden) => {
+      if (hidden) return;
+      if (getVariantDef(gameState).laserChess && typeof getLaserClassificationInfo === 'function') {
+        const lg = getFrameForPly(ply)?.meta?.laserGrade;
+        if (lg && lg.classification && lg.reason !== 'king_capture' && lg.reason !== 'checkmate') {
+          const info = getLaserClassificationInfo(lg.classification);
+          const tag = document.createElement('span');
+          tag.className = 'move-laser-tag' + (lg.lasered ? ' is-lasered' : '');
+          tag.style.backgroundColor = info.bg;
+          tag.style.color = info.color || '#ffffff';
+          tag.textContent = info.symbol;
+          let tip = `${info.label} (Tier ${lg.tier || info.tier})`;
+          if (lg.lasered) tip += ' — Lasered!';
+          else if (lg.shieldUsed) tip += ' — Shielded';
+          else if (lg.shieldEarned > 0) tip += ` (+${lg.shieldEarned} Shield)`;
+          tag.title = tip;
+          el.appendChild(tag);
+          return;
+        }
+      }
+      if (
+        typeof analysisState !== 'undefined' &&
+        analysisState.enabled &&
+        analysisState.review.done &&
+        analysisState.review.moves[ply]
+      ) {
+        const rev = analysisState.review.moves[ply];
+        const tag = document.createElement('span');
+        tag.className = `move-review-tag tag-${rev.tag}`;
+        tag.textContent = rev.symbol;
+        tag.title = rev.bestSan ? `${rev.label} (Best: ${rev.bestSan})` : rev.label;
+        el.appendChild(tag);
+      }
+    };
+
     const wPly = i + 1;
     const wIsBlindHidden = premoveBlind && i === moves.length - 1;
     const wText = wIsBlindHidden ? '?' : fogActive && viewerColor !== 'w' ? '?' : moves[i];
@@ -1073,20 +1145,7 @@ function renderMoveHistory() {
       (activeDisplayPly === wPly && !wIsBlindHidden ? ' active-ply' : '') +
       (wIsBlindHidden ? ' move-hidden' : wText === 'Fizzled' ? ' move-fizzled' : '');
     wMove.textContent = wText;
-    if (
-      typeof analysisState !== 'undefined' &&
-      analysisState.enabled &&
-      analysisState.review.done &&
-      analysisState.review.moves[wPly] &&
-      !wIsBlindHidden
-    ) {
-      const rev = analysisState.review.moves[wPly];
-      const tag = document.createElement('span');
-      tag.className = `move-review-tag tag-${rev.tag}`;
-      tag.textContent = rev.symbol;
-      tag.title = rev.bestSan ? `${rev.label} (Best: ${rev.bestSan})` : rev.label;
-      wMove.appendChild(tag);
-    }
+    appendMoveGradeBadge(wMove, wPly, wIsBlindHidden);
     if (!wIsBlindHidden && wPly >= minReplayPly) {
       wMove.addEventListener('click', () =>
         stepHistoryTo(premoveBlind && wPly === moves.length - 1 ? moves.length : wPly)
@@ -1103,20 +1162,7 @@ function renderMoveHistory() {
         (activeDisplayPly === bPly && !bIsBlindHidden ? ' active-ply' : '') +
         (bIsBlindHidden ? ' move-hidden' : bText === 'Fizzled' ? ' move-fizzled' : '');
       bMove.textContent = bText;
-      if (
-        typeof analysisState !== 'undefined' &&
-        analysisState.enabled &&
-        analysisState.review.done &&
-        analysisState.review.moves[bPly] &&
-        !bIsBlindHidden
-      ) {
-        const rev = analysisState.review.moves[bPly];
-        const tag = document.createElement('span');
-        tag.className = `move-review-tag tag-${rev.tag}`;
-        tag.textContent = rev.symbol;
-        tag.title = rev.bestSan ? `${rev.label} (Best: ${rev.bestSan})` : rev.label;
-        bMove.appendChild(tag);
-      }
+      appendMoveGradeBadge(bMove, bPly, bIsBlindHidden);
       if (!bIsBlindHidden && bPly >= minReplayPly) {
         bMove.addEventListener('click', () =>
           stepHistoryTo(premoveBlind && bPly === moves.length - 1 ? moves.length : bPly)
@@ -1223,6 +1269,7 @@ function renderAll() {
   renderBoard();
   renderDiceBar();
   if (typeof renderSchrodingerBar === 'function') renderSchrodingerBar();
+  if (typeof renderLaserHud === 'function') renderLaserHud();
   renderPremoveChessUI();
   renderPlayerBars();
   renderStatusAndControls();

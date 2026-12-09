@@ -108,6 +108,7 @@ function getVisibleSquaresForFrame(frame, viewerColor, liveStateFallback = null)
 function canPlayerMovePiece(color) {
   if (!isViewingLive()) return false;
   if (gameState.status !== 'playing' || opponentDisconnected) return false;
+  if (typeof isLaserResolvingNow === 'function' && isLaserResolvingNow()) return false;
   if (net.mode === 'waiting' || net.mode === 'joining' || net.mode === 'setup' || net.mode === 'bot_setup') return false;
   const isMyTurn = net.mode === 'online' || net.mode === 'bot' ? gameState.turn === net.myColor : true;
   if (!isMyTurn) return false;
@@ -132,13 +133,14 @@ function canPlayerMovePiece(color) {
 }
 
 function canUsePremoveMode() {
+  const laserResolving = typeof isLaserResolvingNow === 'function' && isLaserResolvingNow();
   return (
     isViewingLive() &&
     (net.mode === 'online' || net.mode === 'bot') &&
     gameState.status === 'playing' &&
     !opponentDisconnected &&
     !getVariantDef(gameState).premoveChess &&
-    gameState.turn !== net.myColor
+    (gameState.turn !== net.myColor || laserResolving)
   );
 }
 
@@ -215,6 +217,9 @@ function clearPremoveAutoPassTimer() {
 function clearBoardTransientUI() {
   clearDiceAutoPassTimer();
   clearPremoveAutoPassTimer();
+  if (typeof stopLaserEngineWork === 'function') {
+    stopLaserEngineWork();
+  }
   premoveLocalPhase = 'play';
   premoveLocalViewer = null;
   premoveOutcomeNotice = '';
@@ -486,6 +491,25 @@ function requestOrOpenPromotion(from, to, viaDrag = false) {
   return true;
 }
 
+function findMatchedLegalMove(state, from, to, promotion = null) {
+  if (!state || !from || !to || !inBounds(from.r, from.c) || !inBounds(to.r, to.c)) return null;
+  const legalMoves = getLegalMovesForSquare(state, from.r, from.c).filter(
+    (m) => m.to.r === to.r && m.to.c === to.c
+  );
+  if (legalMoves.length === 0) return null;
+  if (legalMoves[0].promotion !== null) {
+    const validPromos = getPromotionTypes(state);
+    const wanted =
+      promotion && validPromos.includes(promotion)
+        ? promotion
+        : validPromos.length === 1
+          ? validPromos[0]
+          : null;
+    return wanted ? legalMoves.find((m) => m.promotion === wanted) || null : null;
+  }
+  return legalMoves[0];
+}
+
 function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = false) {
   if (!fromPremove) {
     clearSelection();
@@ -494,9 +518,12 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
   viewPly = gameState.moveHistory.length;
 
   if (net.mode === 'local') {
+    if (typeof isLaserResolvingNow === 'function' && isLaserResolvingNow()) return;
     const prevState = gameState;
     const isPremoveVar = Boolean(getVariantDef(gameState).premoveChess);
-    const next = tryMakeMove(gameState, from, to, promotion);
+    const isLaserVar = Boolean(getVariantDef(gameState).laserChess);
+    const matchedMove = isLaserVar ? findMatchedLegalMove(prevState, from, to, promotion) : null;
+    const next = matchedMove ? applyMove(prevState, matchedMove) : tryMakeMove(gameState, from, to, promotion);
     if (next) {
       gameState = next;
       viewPly = gameState.moveHistory.length;
@@ -516,6 +543,13 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
       if (allowAnim) {
         queueSlideAnimationFromFrame(latestFrame);
       }
+      if (isLaserVar && typeof beginLaserMoveResolution === 'function') {
+        if (gameState.status === 'playing') {
+          playMoveFeedbackSound(prevState, gameState, true);
+        }
+        beginLaserMoveResolution(prevState, gameState, matchedMove, { wasAtLive: true });
+        return;
+      }
       playMoveFeedbackSound(prevState, gameState, true);
       renderAll();
     } else {
@@ -532,9 +566,12 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
 
   if (net.mode === 'bot') {
     if (gameState.turn !== net.myColor) return;
+    if (typeof isLaserResolvingNow === 'function' && isLaserResolvingNow()) return;
     const prevState = gameState;
     const isPremoveVar = Boolean(getVariantDef(gameState).premoveChess);
-    const next = tryMakeMove(gameState, from, to, promotion);
+    const isLaserVar = Boolean(getVariantDef(gameState).laserChess);
+    const matchedMove = isLaserVar ? findMatchedLegalMove(prevState, from, to, promotion) : null;
+    const next = matchedMove ? applyMove(prevState, matchedMove) : tryMakeMove(gameState, from, to, promotion);
     if (next) {
       gameState = next;
       viewPly = gameState.moveHistory.length;
@@ -546,6 +583,13 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
         !latestFrame?.meta?.fizzled && (!viaDrag || Boolean(latestFrame?.meta?.intercepted));
       if (allowAnim) {
         queueSlideAnimationFromFrame(latestFrame);
+      }
+      if (isLaserVar && typeof beginLaserMoveResolution === 'function') {
+        if (gameState.status === 'playing') {
+          playMoveFeedbackSound(prevState, gameState, true);
+        }
+        beginLaserMoveResolution(prevState, gameState, matchedMove, { wasAtLive: true });
+        return;
       }
       if (fromPremove && typeof setTimeout === 'function') {
         const snapPrev = prevState;
@@ -571,11 +615,14 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
   }
 
   if (net.mode === 'online') {
+    if (typeof isLaserResolvingNow === 'function' && isLaserResolvingNow()) return;
     if (net.role === 'host') {
       if (gameState.turn !== net.myColor) return;
       const prevState = gameState;
       const isPremoveVar = Boolean(getVariantDef(gameState).premoveChess);
-      const candidate = tryMakeMove(gameState, from, to, promotion);
+      const isLaserVar = Boolean(getVariantDef(gameState).laserChess);
+      const matchedMove = isLaserVar ? findMatchedLegalMove(prevState, from, to, promotion) : null;
+      const candidate = matchedMove ? applyMove(prevState, matchedMove) : tryMakeMove(gameState, from, to, promotion);
       if (!candidate) {
         const pinTrigger = checkSecretQueenPinInteraction(gameState, from, to);
         if (pinTrigger) {
@@ -612,6 +659,13 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
       if (allowAnim) {
         queueSlideAnimationFromFrame(latestFrame);
       }
+      if (isLaserVar && typeof beginLaserMoveResolution === 'function') {
+        if (gameState.status === 'playing') {
+          playMoveFeedbackSound(prevState, gameState, true);
+        }
+        beginLaserMoveResolution(prevState, gameState, matchedMove, { wasAtLive: true });
+        return;
+      }
       if (fromPremove && typeof setTimeout === 'function') {
         const snapPrev = prevState;
         const snapNext = gameState;
@@ -624,6 +678,7 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
     } else if (net.role === 'guest') {
       if (gameState.turn !== net.myColor) return;
       const prevState = gameState;
+      const isLaserVar = Boolean(getVariantDef(gameState).laserChess);
       if (getVariantDef(gameState).premoveChess) {
         const legal = getLegalMovesForSquare(gameState, from.r, from.c).filter(
           (m) => m.to.r === to.r && m.to.c === to.c
@@ -657,6 +712,19 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
           renderAll();
         }
         return;
+      }
+
+      // In Laser Chess, immediately freeze local clock preview and mark phase='grading' until Host resolves!
+      if (isLaserVar) {
+        if (!preview.laser) preview.laser = createInitialLaserMeta();
+        if (preview.status === 'playing') {
+          preview.laser.phase = 'grading';
+          preview.laser.lastEvent = null;
+        }
+        if (clockState.timed) {
+          clockState.running = false;
+          clockState.lastSyncPerf = getNowPerf();
+        }
       }
 
       // Optimistically update Guest state immediately so Guest can queue premoves with 0ms latency!
@@ -1357,6 +1425,13 @@ function reconcileInteractionAfterTurnChange() {
     cancelActiveDrag();
     clearSelection();
     closePromotionPicker();
+    return;
+  }
+
+  // While Laser Chess is grading or animating a laser beam, hold all queued premoves until board settles!
+  if (typeof isLaserResolvingNow === 'function' && isLaserResolvingNow()) {
+    sanitizePremoveQueue();
+    reconcileActivePremoveInteraction();
     return;
   }
 

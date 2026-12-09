@@ -197,6 +197,7 @@ function handleResignClick() {
   resetResignConfirm();
 
   if (net.role === 'host') {
+    if (typeof stopLaserEngineWork === 'function') stopLaserEngineWork();
     gameState.status = 'resigned';
     gameState.winner = net.myColor === 'w' ? 'b' : 'w';
     clockState.running = false;
@@ -216,6 +217,7 @@ function handleOfferDrawClick() {
 
   if (net.role === 'host') {
     if (net.drawOfferedBy && net.drawOfferedBy !== net.myColor) {
+      if (typeof stopLaserEngineWork === 'function') stopLaserEngineWork();
       gameState.status = 'draw_agreement';
       gameState.winner = null;
       clockState.running = false;
@@ -239,6 +241,7 @@ function handleAcceptDraw() {
   if (!net.drawOfferedBy || net.drawOfferedBy === net.myColor) return;
 
   if (net.role === 'host') {
+    if (typeof stopLaserEngineWork === 'function') stopLaserEngineWork();
     gameState.status = 'draw_agreement';
     gameState.winner = null;
     clockState.running = false;
@@ -330,10 +333,12 @@ function checkAutoJoinFromUrl() {
     setupConfig.variant = rawVariant;
     setupConfig.customState = null;
     clearBoardTransientUI();
+    if (typeof resetLaserRuntimeForNewMatch === 'function') resetLaserRuntimeForNewMatch();
     gameState = createInitialState(rawVariant);
     viewPly = 0;
     syncSetupPanelUI();
     renderAll();
+    if (typeof preEvaluateLaserPositionIfNeeded === 'function') preEvaluateLaserPositionIfNeeded(gameState);
     return;
   }
 
@@ -416,7 +421,9 @@ function goHome(force = false) {
 
   gameState = createInitialState(setupConfig.variant || 'standard');
   viewPly = 0;
+  if (typeof resetLaserRuntimeForNewMatch === 'function') resetLaserRuntimeForNewMatch();
   renderAll();
+  if (typeof preEvaluateLaserPositionIfNeeded === 'function') preEvaluateLaserPositionIfNeeded(gameState);
   return true;
 }
 
@@ -644,9 +651,11 @@ function startLocalGameFromEditor() {
   viewPly = 0;
   premoveQueue = [];
   clearBoardTransientUI();
+  if (typeof resetLaserRuntimeForNewMatch === 'function') resetLaserRuntimeForNewMatch();
   setGameFeedback('');
   playSound('gameStart');
   renderAll();
+  if (typeof preEvaluateLaserPositionIfNeeded === 'function') preEvaluateLaserPositionIfNeeded(gameState);
   scrollBoardIntoViewOnMobile();
   return true;
 }

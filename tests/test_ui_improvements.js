@@ -25,9 +25,9 @@ assert(
   `Cache-bust query strings bumped to ${expectedVersion}`
 );
 
-// Verify all 24 variant buttons (8 setup + 8 mobile + 8 local) have .variant-info-dot triggers
+// Verify all 27 variant buttons (9 setup + 9 mobile + 9 local) have .variant-info-dot triggers
 const dotMatches = indexHtml.match(/class="variant-info-dot[^"]*"\s+data-variant-info="[a-z]+"/g) || [];
-assert.strictEqual(dotMatches.length, 24, 'Expected 24 .variant-info-dot triggers across Setup, Mobile & Local bars');
+assert.strictEqual(dotMatches.length, 27, 'Expected 27 .variant-info-dot triggers across Setup, Mobile & Local bars');
 assert(styleCss.includes('@keyframes diceThrowLeft') && styleCss.includes('@keyframes diceThrowRight'), 'Physical throw animations defined in CSS');
 assert(styleCss.includes('@media (min-width: 1120px)'), 'Side tray desktop layout breakpoint defined in CSS');
 assert(!styleCss.includes('.square.dice-eligible::after'), 'Corner square .dice-eligible::after indicators removed');

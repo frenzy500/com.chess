@@ -157,6 +157,56 @@ function playSound(kind) {
       playToneNote(ctx, t, 587.33, 0.08, 0.09, 'sine');
       playToneNote(ctx, t + 0.06, 783.99, 0.09, 0.13, 'triangle');
       break;
+    case 'laserFire': {
+      // High-energy descending plasma beam + vaporize burst
+      const beam = ctx.createOscillator();
+      beam.type = 'sawtooth';
+      beam.frequency.setValueAtTime(1480, t);
+      beam.frequency.exponentialRampToValueAtTime(170, t + 0.36);
+      const beamFilter = ctx.createBiquadFilter();
+      beamFilter.type = 'lowpass';
+      beamFilter.frequency.setValueAtTime(3400, t);
+      beamFilter.frequency.exponentialRampToValueAtTime(420, t + 0.36);
+      const beamGain = ctx.createGain();
+      beamGain.gain.setValueAtTime(0.001, t);
+      beamGain.gain.linearRampToValueAtTime(0.18, t + 0.02);
+      beamGain.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
+      beam.connect(beamFilter);
+      beamFilter.connect(beamGain);
+      beamGain.connect(ctx.destination);
+      beam.start(t);
+      beam.stop(t + 0.42);
+
+      // Sub impact thump on piece vaporize
+      const sub = ctx.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(190, t + 0.06);
+      sub.frequency.exponentialRampToValueAtTime(48, t + 0.34);
+      const subGain = ctx.createGain();
+      subGain.gain.setValueAtTime(0.001, t + 0.06);
+      subGain.gain.linearRampToValueAtTime(0.24, t + 0.08);
+      subGain.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+      sub.connect(subGain);
+      subGain.connect(ctx.destination);
+      sub.start(t + 0.06);
+      sub.stop(t + 0.38);
+      break;
+    }
+    case 'laserShield':
+      playToneNote(ctx, t, 587.33, 0.11, 0.16, 'sine');
+      playToneNote(ctx, t + 0.06, 880.0, 0.12, 0.22, 'triangle');
+      playToneNote(ctx, t + 0.12, 1174.66, 0.09, 0.26, 'sine');
+      break;
+    case 'laserBrilliant':
+      playToneNote(ctx, t, 523.25, 0.1, 0.14, 'triangle');
+      playToneNote(ctx, t + 0.055, 659.25, 0.11, 0.16, 'triangle');
+      playToneNote(ctx, t + 0.11, 783.99, 0.12, 0.18, 'triangle');
+      playToneNote(ctx, t + 0.165, 1046.5, 0.11, 0.26, 'sine');
+      break;
+    case 'laserWarn':
+      playToneNote(ctx, t, 261.63, 0.09, 0.11, 'triangle');
+      playToneNote(ctx, t + 0.09, 207.65, 0.1, 0.16, 'triangle');
+      break;
     default:
       break;
   }

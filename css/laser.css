@@ -1,0 +1,525 @@
+/* Laser Chess HUD, Chess.com Move Classification Badges & Laser Beam Destruction VFX */
+
+/* On-board VFX & public grade badge layer (sits above board-arrows inside .board-shell) */
+.laser-vfx-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 16;
+  overflow: visible;
+}
+
+/* Public Chess.com circular badge anchored cleanly to the moved square's top-right corner */
+.laser-sq-badge {
+  position: absolute;
+  transform: translate(-82%, 8%);
+  z-index: 18;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.55));
+}
+
+.laser-sq-badge.is-popping {
+  animation: laserBadgePop 260ms cubic-bezier(0.22, 1.35, 0.36, 1) forwards;
+}
+
+@keyframes laserBadgePop {
+  0% {
+    transform: translate(-82%, 8%) scale(0.35);
+    opacity: 0;
+  }
+  100% {
+    transform: translate(-82%, 8%) scale(1);
+    opacity: 1;
+  }
+}
+
+.laser-badge-svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+/* Floating public grade banner pill right above the moved square during reveal beat */
+.laser-grade-pill {
+  position: absolute;
+  transform: translate(-50%, -115%);
+  z-index: 20;
+  background: rgba(24, 23, 21, 0.94);
+  color: #f5f4ef;
+  border: 1.5px solid #81b64c;
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.52);
+  animation: laserPillRise 220ms ease-out forwards;
+}
+
+.laser-grade-pill.is-danger {
+  background: #3d1620;
+  border-color: #f45b7a;
+  color: #ffdce4;
+}
+
+.laser-grade-pill.is-shielded {
+  background: #142f33;
+  border-color: #29c7c0;
+  color: #d6faf8;
+}
+
+@keyframes laserPillRise {
+  0% {
+    transform: translate(-50%, -85%) scale(0.9);
+    opacity: 0;
+  }
+  100% {
+    transform: translate(-50%, -115%) scale(1);
+    opacity: 1;
+  }
+}
+
+/* Grading indicator chip while clocks are frozen */
+.laser-grading-chip {
+  position: absolute;
+  transform: translate(-50%, -110%);
+  z-index: 18;
+  background: rgba(28, 27, 24, 0.92);
+  border: 1px solid #6b6861;
+  color: #dfddd6;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+}
+
+/* Energy shield deflect ring when Shield absorbs a laser */
+.laser-shield-ring {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  border-radius: 50%;
+  border: 3px solid #29d3cb;
+  box-shadow: 0 0 0 3px rgba(41, 211, 203, 0.28), inset 0 0 12px rgba(41, 211, 203, 0.4);
+  animation: laserShieldPulse 620ms ease-out infinite alternate;
+}
+
+@keyframes laserShieldPulse {
+  0% {
+    transform: scale(0.86);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(1.02);
+    opacity: 1;
+  }
+}
+
+/* Exposed King mandatory-capture warning ring */
+.laser-exposed-king-ring {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  border: 3px solid #ff4769;
+  box-shadow: inset 0 0 14px rgba(255, 71, 105, 0.55);
+  animation: laserExposedPulse 700ms ease-in-out infinite alternate;
+}
+
+@keyframes laserExposedPulse {
+  0% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+/* Dramatic Vertical Laser Beam Strike + Plasma Vaporize Impact */
+.laser-beam-strike {
+  position: absolute;
+  top: 0;
+  width: 10px;
+  transform: translateX(-50%);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 45, 95, 0.15) 0%,
+    #ff2d64 25%,
+    #fff5f8 50%,
+    #ff2d64 75%,
+    rgba(255, 45, 95, 0.15) 100%
+  );
+  box-shadow: 0 0 16px #ff2d64, 0 0 30px rgba(255, 45, 95, 0.72);
+  border-radius: 0 0 6px 6px;
+  transform-origin: top center;
+  z-index: 19;
+  animation: laserBeamSweep 650ms cubic-bezier(0.18, 0.89, 0.32, 1) forwards;
+}
+
+@keyframes laserBeamSweep {
+  0% {
+    transform: translateX(-50%) scaleY(0) scaleX(0.5);
+    opacity: 0.9;
+  }
+  18% {
+    transform: translateX(-50%) scaleY(1) scaleX(1.35);
+    opacity: 1;
+  }
+  68% {
+    transform: translateX(-50%) scaleY(1) scaleX(1);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateX(-50%) scaleY(1) scaleX(0.12);
+    opacity: 0;
+  }
+}
+
+.laser-impact-burst {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  z-index: 19;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    #ffffff 0%,
+    rgba(255, 110, 150, 0.92) 34%,
+    rgba(255, 35, 90, 0.55) 62%,
+    rgba(255, 35, 90, 0) 100%
+  );
+  animation: laserImpactFlash 650ms ease-out forwards;
+}
+
+@keyframes laserImpactFlash {
+  0% {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+  20% {
+    transform: scale(1.22);
+    opacity: 1;
+  }
+  70% {
+    transform: scale(0.95);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+
+.square.laser-vaporizing .piece {
+  animation: laserPieceVaporize 650ms ease-in forwards;
+}
+
+@keyframes laserPieceVaporize {
+  0% {
+    filter: brightness(1);
+    transform: scale(1);
+    opacity: 1;
+  }
+  25% {
+    filter: brightness(2.4) saturate(1.8);
+    transform: scale(1.06);
+    opacity: 1;
+  }
+  70% {
+    filter: brightness(3) contrast(1.4);
+    transform: scale(0.75);
+    opacity: 0.45;
+  }
+  100% {
+    filter: brightness(4);
+    transform: scale(0.15);
+    opacity: 0;
+  }
+}
+
+/* ============================================================================
+ * Laser Chess Live HUD (Left Side Tray on Desktop >= 1120px, Compact Strip Below)
+ * ============================================================================ */
+
+.laser-hud {
+  background: var(--bg-panel);
+  border: 1px solid var(--var-laser-border);
+  border-radius: 7px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.laser-hud-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.laser-hud-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--var-laser-fg);
+  font-size: 11.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.laser-phase-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-panel-inset);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.laser-phase-badge.is-grading {
+  color: #f6cd6c;
+  border-color: #82692c;
+  background: #302818;
+}
+
+.laser-phase-badge.is-ok {
+  color: #cdeba8;
+  border-color: #4f6c35;
+  background: #27331d;
+}
+
+.laser-phase-badge.is-shield {
+  color: #a8f4ef;
+  border-color: #248a85;
+  background: #173032;
+}
+
+.laser-phase-badge.is-danger {
+  color: #ffd0da;
+  border-color: #b53452;
+  background: #3d1823;
+}
+
+.laser-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.laser-side-card {
+  background: var(--bg-panel-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.laser-side-card.active-turn {
+  border-color: var(--var-laser-border);
+  background: #261d21;
+}
+
+.laser-side-card.has-shield {
+  border-color: #267b77;
+}
+
+.laser-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.laser-side-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.laser-swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  border: 1px solid #5a5751;
+  flex-shrink: 0;
+}
+
+.laser-swatch.white {
+  background: #f5f5f0;
+}
+
+.laser-swatch.black {
+  background: #1b1a18;
+}
+
+.laser-side-name {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.laser-shield-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #242320;
+  border: 1px solid #3f3d39;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.laser-shield-pill.active {
+  background: #143636;
+  border-color: #26b8b0;
+  color: #9bf6f0;
+}
+
+.laser-shield-svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.laser-bench-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+
+.laser-bench-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+}
+
+.laser-bench-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-main);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.laser-bench-val.is-safe {
+  color: #b7d798;
+  border-color: #425a2e;
+}
+
+.laser-event-banner {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-muted);
+  background: var(--bg-panel-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  padding: 5px 8px;
+}
+
+.laser-event-banner.is-grading {
+  color: #f6cd6c;
+  border-color: #6b5626;
+}
+
+.laser-event-banner.is-danger {
+  color: #ffd0da;
+  border-color: #9a2f49;
+  background: #341720;
+}
+
+.laser-event-banner.is-shield {
+  color: #adf6f1;
+  border-color: #23837e;
+  background: #152d2e;
+}
+
+.laser-event-banner.is-ok {
+  color: #d6f0ba;
+  border-color: #4f6d31;
+  background: #232f1a;
+}
+
+/* Move List Compact Laser Grade Tag */
+.move-laser-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 0 4px;
+  border-radius: 3px;
+  vertical-align: middle;
+  line-height: 1.4;
+}
+
+.move-laser-tag.is-lasered {
+  box-shadow: 0 0 0 1px #ff4769;
+}
+
+/* Desktop Left Side-Tray Layout (>= 1120px) matching Dice & Schrodinger */
+@media (min-width: 1120px) {
+  body.laser-mode {
+    --board-size: min(75vh, calc(100vw - 635px), 640px);
+  }
+
+  body.eval-bar-active.laser-mode {
+    --board-size: min(75vh, calc(100vw - 675px), 630px);
+  }
+
+  body.laser-mode .board-column {
+    width: auto;
+    min-width: var(--board-size);
+  }
+
+  body.laser-mode .player-bar,
+  body.laser-mode .secret-pick-bar,
+  body.laser-mode .premove-action-bar {
+    width: var(--board-size);
+    margin-left: auto;
+    margin-right: 0;
+  }
+
+  body.laser-mode .board-stage {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    width: auto;
+  }
+
+  body.laser-mode .laser-hud {
+    order: -1;
+    width: 214px;
+    margin: 0;
+    padding: 10px;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  body.laser-mode .laser-sides {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+}

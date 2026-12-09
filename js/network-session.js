@@ -115,6 +115,9 @@ function startNewMatchAsHost(isRematch = false) {
   premoveOutcomeNotice = '';
   premovePendingMove = null;
   clearBoardTransientUI();
+  if (typeof resetLaserRuntimeForNewMatch === 'function') {
+    resetLaserRuntimeForNewMatch();
+  }
   initClockForNewMatch();
 
   if (!isRematch && setupConfig.customState) {
@@ -131,6 +134,9 @@ function startNewMatchAsHost(isRematch = false) {
 
   playSound('gameStart');
   renderAll();
+  if (typeof preEvaluateLaserPositionIfNeeded === 'function') {
+    preEvaluateLaserPositionIfNeeded(gameState);
+  }
   if (!isRematch) scrollBoardIntoViewOnMobile();
 }
 
@@ -250,13 +256,16 @@ function handleHostIncomingData(data) {
 
   if (data.type === 'move_request') {
     if (gameState.status !== 'playing') return;
+    if (typeof isLaserResolvingNow === 'function' && isLaserResolvingNow()) return;
     if (gameState.turn !== guestColor) {
       broadcastHostState();
       return;
     }
 
     const prevState = gameState;
+    const isLaserVar = Boolean(getVariantDef(gameState).laserChess);
     let candidate = null;
+    let matchedMove = null;
 
     if (data.isDrop) {
       if (
@@ -271,7 +280,12 @@ function handleHostIncomingData(data) {
     } else {
       if (!isValidCoordObj(data.from) || !isValidCoordObj(data.to)) return;
       const promo = typeof data.promotion === 'string' ? data.promotion.slice(0, 4) : null;
-      candidate = tryMakeMove(gameState, data.from, data.to, promo);
+      if (isLaserVar && typeof findMatchedLegalMove === 'function') {
+        matchedMove = findMatchedLegalMove(gameState, data.from, data.to, promo);
+        candidate = matchedMove ? applyMove(gameState, matchedMove) : null;
+      } else {
+        candidate = tryMakeMove(gameState, data.from, data.to, promo);
+      }
     }
 
     if (!candidate) {
@@ -315,6 +329,14 @@ function handleHostIncomingData(data) {
       premoveOutcomeNotice = '';
     }
 
+    if (isLaserVar && typeof beginLaserMoveResolution === 'function') {
+      if (gameState.status === 'playing') {
+        playMoveFeedbackSound(prevState, gameState, false);
+      }
+      beginLaserMoveResolution(prevState, gameState, matchedMove, { wasAtLive });
+      return;
+    }
+
     playMoveFeedbackSound(prevState, gameState, false);
     broadcastHostState();
     reconcileInteractionAfterTurnChange();
@@ -323,6 +345,7 @@ function handleHostIncomingData(data) {
     if (gameState.status !== 'playing') return;
     if (net.drawOfferedBy === net.myColor) {
       // Both players offered a draw -> mutual agreement
+      if (typeof stopLaserEngineWork === 'function') stopLaserEngineWork();
       gameState.status = 'draw_agreement';
       gameState.winner = null;
       clockState.running = false;
@@ -336,6 +359,7 @@ function handleHostIncomingData(data) {
     renderAll();
   } else if (data.type === 'draw_accept') {
     if (gameState.status !== 'playing' || net.drawOfferedBy !== net.myColor) return;
+    if (typeof stopLaserEngineWork === 'function') stopLaserEngineWork();
     gameState.status = 'draw_agreement';
     gameState.winner = null;
     clockState.running = false;
@@ -352,6 +376,7 @@ function handleHostIncomingData(data) {
     }
   } else if (data.type === 'resign') {
     if (gameState.status !== 'playing') return;
+    if (typeof stopLaserEngineWork === 'function') stopLaserEngineWork();
     gameState.status = 'resigned';
     gameState.winner = net.myColor;
     clockState.running = false;
@@ -450,6 +475,9 @@ function handleGuestIncomingData(data) {
 
     premoveQueue = [];
     clearBoardTransientUI();
+    if (typeof resetLaserRuntimeForNewMatch === 'function') {
+      resetLaserRuntimeForNewMatch();
+    }
     gameState = hydrated;
     viewPly = gameState.moveHistory.length;
 
@@ -596,7 +624,25 @@ function handleGuestIncomingData(data) {
       return;
     }
 
-    // 4. Same move count (name update, dice roll sync, draw offer/decline, resignation, or timeout)
+    // 4. Same move count (name update, dice roll sync, Laser Chess grade/laser/settlement, draw, resign, timeout)
+    const prevLaserPhase = prevState?.laser?.phase || 'idle';
+    const nextLaserPhase = gameState?.laser?.phase || 'idle';
+    if (!wasJoining && getVariantDef(gameState).laserChess && prevLaserPhase !== nextLaserPhase) {
+      if (wasAtLive) viewPly = newMoveCount;
+      if (nextLaserPhase === 'revealing' && typeof playLaserGradeAudio === 'function') {
+        playLaserGradeAudio(gameState.laser?.lastEvent);
+      } else if (nextLaserPhase === 'lasering') {
+        playSound('laserFire');
+      } else if (nextLaserPhase === 'idle') {
+        if (prevStatus === 'playing' && gameState.status !== 'playing') {
+          playSound('gameEnd');
+        }
+        reconcileInteractionAfterTurnChange();
+      }
+      renderAll();
+      return;
+    }
+
     const diceJustRolled = Boolean(
       !wasJoining &&
         prevStatus === 'playing' &&
@@ -629,6 +675,9 @@ function handleGuestIncomingData(data) {
 function cleanupNetworkSession() {
   stopHeartbeat();
   clearOpponentDisconnectGraceTimer();
+  if (typeof stopLaserEngineWork === 'function') {
+    stopLaserEngineWork();
+  }
   if (guestReconnectTimer) {
     clearTimeout(guestReconnectTimer);
     guestReconnectTimer = null;

@@ -72,6 +72,12 @@
   color: var(--var-premove-fg);
 }
 
+.variant-icon-badge[data-variant="laser"] {
+  background: var(--var-laser-bg);
+  border-color: var(--var-laser-border);
+  color: var(--var-laser-fg);
+}
+
 .variant-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -227,6 +233,11 @@
 .variant-btn.active[data-variant="premove"] {
   background: #312318;
   border-color: var(--var-premove-fg);
+}
+
+.variant-btn.active[data-variant="laser"] {
+  background: #331a24;
+  border-color: var(--var-laser-fg);
 }
 
 .variant-btn.active .variant-card-title {
@@ -780,6 +791,12 @@
   border-color: var(--var-premove-border);
 }
 
+.variant-tag[data-variant="laser"] {
+  color: var(--var-laser-fg);
+  background: var(--var-laser-bg);
+  border-color: var(--var-laser-border);
+}
+
 .game-feedback {
   margin: 9px 0 0;
   font-size: 12px;
@@ -1005,9 +1022,9 @@
   margin-bottom: 7px;
 }
 
-/* 8 variants: crisp symmetrical 2x4 grid */
-.local-variant-bar .local-variant-btn {
-  grid-column: auto;
+/* Odd number of local variants: last card spans cleanly across both columns */
+.local-variant-bar .local-variant-btn:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 
 .local-variant-btn {
@@ -1077,6 +1094,10 @@
   color: var(--var-premove-fg);
 }
 
+.local-variant-btn[data-variant="laser"] .variant-mini-glyph {
+  color: var(--var-laser-fg);
+}
+
 .local-variant-btn:hover {
   color: var(--text-main);
   border-color: #57544e;
@@ -1121,6 +1142,11 @@
 .local-variant-btn.active[data-variant="premove"] {
   background: #312318;
   border-color: var(--var-premove-fg);
+}
+
+.local-variant-btn.active[data-variant="laser"] {
+  background: #331a24;
+  border-color: var(--var-laser-fg);
 }
 
 /* Play vs Bot Controls & Elo Selector */

@@ -275,6 +275,7 @@ function makeHistoryFrame(state, meta = null) {
       : null,
     dice: cloneDiceState(state.dice),
     schrodinger: cloneSchrodingerMeta(state.schrodinger),
+    laser: cloneLaserMeta(state.laser),
     fogVisible,
     fogVis,
     meta: meta ? { ...meta } : null
@@ -337,6 +338,10 @@ function createInitialState(variant = 'standard', options = {}) {
     schrodinger:
       cleanVariant === 'schrodinger'
         ? cloneSchrodingerMeta(options.schrodinger) || createInitialSchrodingerMeta()
+        : null,
+    laser:
+      cleanVariant === 'laser'
+        ? cloneLaserMeta(options.laser) || createInitialLaserMeta()
         : null
   };
   if (cleanVariant === 'dice') {
@@ -426,6 +431,10 @@ function createCustomState(config = {}) {
     schrodinger:
       cleanVariant === 'schrodinger'
         ? cloneSchrodingerMeta(config.schrodinger) || createInitialSchrodingerMeta()
+        : null,
+    laser:
+      cleanVariant === 'laser'
+        ? cloneLaserMeta(config.laser) || createInitialLaserMeta()
         : null
   };
 
@@ -531,6 +540,7 @@ function cloneState(state) {
         : null,
       dice: cloneDiceState(f.dice),
       schrodinger: cloneSchrodingerMeta(f.schrodinger),
+      laser: cloneLaserMeta(f.laser),
       fogVisible: Array.isArray(f.fogVisible) ? f.fogVisible.slice() : null,
       fogVis: f.fogVis
         ? {
@@ -563,7 +573,8 @@ function cloneState(state) {
         }
       : null,
     dice: cloneDiceState(state.dice),
-    schrodinger: cloneSchrodingerMeta(state.schrodinger)
+    schrodinger: cloneSchrodingerMeta(state.schrodinger),
+    laser: cloneLaserMeta(state.laser)
   };
 }
 
@@ -1323,7 +1334,13 @@ function getLegalMovesForSquare(state, r, c) {
       def.afterMove(probeState, move);
     }
 
-    if (vDef.royalCaptureWins || !isInCheck(probeState, color)) {
+    const enemyColor = color === 'w' ? 'b' : 'w';
+    const capturesEnemyKing = Boolean(
+      vDef.laserChess &&
+        move.captureSq &&
+        state.board[move.captureSq.r]?.[move.captureSq.c] === enemyColor + 'k'
+    );
+    if (vDef.royalCaptureWins || capturesEnemyKing || !isInCheck(probeState, color)) {
       legal.push(move);
     }
   }
@@ -1808,7 +1825,7 @@ function applyMove(state, move, options = {}) {
   const enemyColor = turnColor === 'w' ? 'b' : 'w';
   next.turn = enemyColor;
 
-  if (vDef.royalCaptureWins && capturedType && PIECE_DEFS[capturedType]?.isRoyal) {
+  if ((vDef.royalCaptureWins || vDef.laserChess) && capturedType && PIECE_DEFS[capturedType]?.isRoyal) {
     next.inCheck = false;
     next.status = 'king_captured';
     next.winner = turnColor;

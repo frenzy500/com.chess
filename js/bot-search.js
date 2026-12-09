@@ -34,7 +34,7 @@ function getBotTierLabel(elo) {
 function getBotEngineName(variant, elo) {
   const v = variant || 'standard';
   const e = clampBotElo(elo);
-  if (v === 'standard') return e >= 3100 ? 'Stockfish 19' : 'Stockfish 19';
+  if (v === 'standard' || v === 'laser') return e >= 3100 ? 'Stockfish 19' : 'Stockfish 19';
   if (v === 'crazyhouse') return 'Stockfish ZH';
   if (v === 'premove') return 'Apex Premove';
   if (v === 'schrodinger') return 'Apex Quantum';
@@ -46,7 +46,7 @@ function getBotEngineName(variant, elo) {
 }
 
 function usesWasmUciEngine(variant) {
-  return variant === 'standard' || variant === 'crazyhouse';
+  return variant === 'standard' || variant === 'crazyhouse' || variant === 'laser';
 }
 
 // Converts gameState to exact Standard or Crazyhouse FEN (including '~' promoted markers & '[pocket]').

@@ -188,6 +188,12 @@
     color: var(--var-premove-fg);
   }
 
+  .mobile-variant-pill[data-variant="laser"] {
+    background: var(--var-laser-bg);
+    border-color: var(--var-laser-border);
+    color: var(--var-laser-fg);
+  }
+
   .mobile-variant-pill .variant-glyph {
     width: 14px;
     height: 14px;
