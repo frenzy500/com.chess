@@ -54,6 +54,7 @@ const variants = [
   { slug: 'dice', nameMatch: 'Dice Chess' },
   { slug: 'schrodinger', nameMatch: "Schrödinger's Chess" },
   { slug: 'premove', nameMatch: 'Premove Chess' },
+  { slug: 'laser', nameMatch: 'Laser Chess' },
 ];
 
 for (const v of variants) {
@@ -67,7 +68,7 @@ for (const v of variants) {
   const htmlPath = path.join(repoDir, 'invite', `${v.slug}.html`);
   assert(fs.existsSync(htmlPath), `Missing ${htmlPath}`);
   const html = fs.readFileSync(htmlPath, 'utf8');
-  const expectedOgV = v.slug === 'premove' ? '20261202a' : '20261113g';
+  const expectedOgV = v.slug === 'laser' ? '20261209d' : v.slug === 'premove' ? '20261202a' : '20261113g';
   assert(html.includes(`<meta property="og:image" content="https://frenzy500.github.io/com.chess/assets/og/${v.slug}.jpg?v=${expectedOgV}">`), `${v.slug}.html points to its variant banner with cache-buster`);
   assert(html.includes('<meta property="og:image:width" content="1200">'), `${v.slug}.html declares width=1200`);
   assert(html.includes('<meta property="og:image:height" content="630">'), `${v.slug}.html declares height=630`);

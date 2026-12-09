@@ -85,9 +85,9 @@ assert(
   'Desktop Dice mode player bars align cleanly over the shifted board'
 );
 
-for (const slug of ['standard', 'cannibal', 'crazyhouse', 'fog', 'secret', 'dice', 'schrodinger', 'premove']) {
+for (const slug of ['standard', 'cannibal', 'crazyhouse', 'fog', 'secret', 'dice', 'schrodinger', 'premove', 'laser']) {
   const html = fs.readFileSync(path.join(repoDir, 'invite', `${slug}.html`), 'utf8');
-  const expectedOgV = slug === 'premove' ? '20261202a' : '20261113g';
+  const expectedOgV = slug === 'laser' ? '20261209d' : slug === 'premove' ? '20261202a' : '20261113g';
   assert(
     html.includes(`content="https://frenzy500.github.io/com.chess/assets/og/${slug}.jpg?v=${expectedOgV}"`),
     `invite/${slug}.html uses ?v=${expectedOgV} on OG/Twitter image URLs`
