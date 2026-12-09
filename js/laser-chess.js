@@ -758,7 +758,7 @@ function computeLaserResolutionEvent(prevState, postMoveState, move, moverColor,
       moverColor,
       classification: 'blunder',
       label: 'Missed King Capture',
-      tier: 6,
+      tier: 5,
       prevTier,
       shieldBefore,
       shieldAfter: shieldBefore,
@@ -780,7 +780,8 @@ function computeLaserResolutionEvent(prevState, postMoveState, move, moverColor,
   const info = getLaserClassificationInfo(classification);
   const tier = info.tier;
   const isMove1 = prevTier === null;
-  const droppedTier = !isMove1 && tier > prevTier;
+  const isBookImmune = info.key === 'book';
+  const droppedTier = !isMove1 && !isBookImmune && tier > prevTier;
 
   let shieldUsed = false;
   let lasered = false;

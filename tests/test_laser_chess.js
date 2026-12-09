@@ -384,15 +384,19 @@ console.log('3. Testing Move 1 immunity, independent benchmarks, safe tiers & la
   assert.strictEqual(st.laser.w.benchmarkTier, 4, 'Benchmark updates to 4 even when lasered');
   assert.strictEqual(st.laser.bookBroken, true);
 
-  // Book (Tier 2) -> Good (Tier 2) must NOT laser, and Book (Tier 2) -> Inaccuracy (Tier 3) MUST laser!
+  // Book (Tier 2) is NEVER lasered even after Best (Tier 1), AND Good (Tier 2) after Book is safe, while Inaccuracy (Tier 3) lasers!
   let bkSt = app.createInitialState('laser');
-  bkSt = playAndSettle(bkSt, 'e2', 'e4', 'book').settled;
-  assert.strictEqual(bkSt.laser.w.benchmarkTier, 2, 'Book sets benchmark to Tier 2 (same as Good)');
+  bkSt = playAndSettle(bkSt, 'e2', 'e4', 'best').settled;
+  assert.strictEqual(bkSt.laser.w.benchmarkTier, 1);
   bkSt = playAndSettle(bkSt, 'e7', 'e5', 'book').settled;
-  const goodAfterBook = playAndSettle(bkSt, 'g1', 'f3', 'good');
+  const bookAfterBest = playAndSettle(bkSt, 'g1', 'f3', 'book');
+  assert.strictEqual(bookAfterBest.event.lasered, false, 'Book move must NEVER be lasered even after Tier 1 Best');
+  bkSt = bookAfterBest.settled;
+  assert.strictEqual(bkSt.laser.w.benchmarkTier, 2, 'Book sets benchmark to Tier 2 (same as Good)');
+  const goodAfterBook = playAndSettle(bkSt, 'b8', 'c6', 'good');
   assert.strictEqual(goodAfterBook.event.lasered, false, 'Good move after Book must NOT fire laser');
   bkSt = goodAfterBook.settled;
-  const inaccAfterBook = playAndSettle(bkSt, 'b8', 'a6', 'inaccuracy');
+  const inaccAfterBook = playAndSettle(bkSt, 'f1', 'a6', 'inaccuracy');
   assert.strictEqual(inaccAfterBook.event.lasered, true, 'Inaccuracy (Tier 3) after Book (Tier 2) MUST fire laser');
 }
 console.log('   PASS: Move 1 immunity, per-player benchmarks & tier-drop lasering verified!');
