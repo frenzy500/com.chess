@@ -40,7 +40,7 @@ const LASER_CLASSIFICATIONS = Object.freeze({
     key: 'book',
     label: 'Book',
     symbol: 'Bk',
-    tier: 3,
+    tier: 2,
     shieldGrant: 0,
     bg: '#a88865',
     ring: '#816547',
@@ -60,7 +60,7 @@ const LASER_CLASSIFICATIONS = Object.freeze({
     key: 'excellent',
     label: 'Excellent',
     symbol: '+',
-    tier: 2,
+    tier: 1,
     shieldGrant: 0,
     bg: '#96bc4b',
     ring: '#719232',
@@ -70,7 +70,7 @@ const LASER_CLASSIFICATIONS = Object.freeze({
     key: 'good',
     label: 'Good',
     symbol: 'ok',
-    tier: 3,
+    tier: 2,
     shieldGrant: 0,
     bg: '#86a666',
     ring: '#65804b',
@@ -80,7 +80,7 @@ const LASER_CLASSIFICATIONS = Object.freeze({
     key: 'inaccuracy',
     label: 'Inaccuracy',
     symbol: '?!',
-    tier: 4,
+    tier: 3,
     shieldGrant: 0,
     bg: '#f0c15c',
     ring: '#bf9433',
@@ -90,7 +90,7 @@ const LASER_CLASSIFICATIONS = Object.freeze({
     key: 'mistake',
     label: 'Mistake',
     symbol: '?',
-    tier: 5,
+    tier: 4,
     shieldGrant: 0,
     bg: '#e58f2a',
     ring: '#b36b17',
@@ -100,7 +100,7 @@ const LASER_CLASSIFICATIONS = Object.freeze({
     key: 'miss',
     label: 'Miss',
     symbol: 'X',
-    tier: 5,
+    tier: 4,
     shieldGrant: 0,
     bg: '#ee6b55',
     ring: '#c14935',
@@ -110,7 +110,7 @@ const LASER_CLASSIFICATIONS = Object.freeze({
     key: 'blunder',
     label: 'Blunder',
     symbol: '??',
-    tier: 6,
+    tier: 5,
     shieldGrant: 0,
     bg: '#ca3431',
     ring: '#99221f',
@@ -120,11 +120,10 @@ const LASER_CLASSIFICATIONS = Object.freeze({
 
 const LASER_TIER_NAMES = Object.freeze({
   1: 'Tier 1 (Top)',
-  2: 'Tier 2 (Excellent)',
-  3: 'Tier 3 (Good / Book)',
-  4: 'Tier 4 (Inaccuracy)',
-  5: 'Tier 5 (Mistake / Miss)',
-  6: 'Tier 6 (Blunder)'
+  2: 'Tier 2 (Good / Book)',
+  3: 'Tier 3 (Inaccuracy)',
+  4: 'Tier 4 (Mistake / Miss)',
+  5: 'Tier 5 (Blunder)'
 });
 
 function getLaserClassificationInfo(key) {

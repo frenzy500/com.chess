@@ -117,14 +117,14 @@ console.log('2. Testing all 11 Chess.com Game Review classifications & exact 6-t
     brilliant: 1,
     great: 1,
     best: 1,
+    excellent: 1,
     forced: 1,
-    excellent: 2,
-    good: 3,
-    book: 3,
-    inaccuracy: 4,
-    mistake: 5,
-    miss: 5,
-    blunder: 6
+    good: 2,
+    book: 2,
+    inaccuracy: 3,
+    mistake: 4,
+    miss: 4,
+    blunder: 5
   };
   for (const [key, tier] of Object.entries(expectedTiers)) {
     assert.strictEqual(app.getLaserTier(key), tier, `${key} must be Tier ${tier}`);
@@ -222,14 +222,14 @@ console.log('2. Testing all 11 Chess.com Game Review classifications & exact 6-t
   });
   assert.strictEqual(gBest.classification, 'best');
 
-  // Excellent (EP loss ~ 0.017: 100cp -> 82cp)
+  // Excellent (EP loss ~ 0.017: 100cp -> 82cp) -> Tier 1 (never lasered!)
   const gExc = app.classifyLaserMove({
     preState: midPre, postState: midPost, move: midMove, moverColor: 'w',
     legalMoveCount: 25, playedUci: 'd1d4', bestUci: 'e1e5',
     bestCp: 100, secondCp: 85, playedCp: 82
   });
   assert.strictEqual(gExc.classification, 'excellent');
-  assert.strictEqual(gExc.tier, 2);
+  assert.strictEqual(gExc.tier, 1);
 
   // Good (EP loss ~ 0.041: 100cp -> 55cp)
   const gGood = app.classifyLaserMove({
@@ -238,7 +238,7 @@ console.log('2. Testing all 11 Chess.com Game Review classifications & exact 6-t
     bestCp: 100, secondCp: 80, playedCp: 55
   });
   assert.strictEqual(gGood.classification, 'good');
-  assert.strictEqual(gGood.tier, 3);
+  assert.strictEqual(gGood.tier, 2);
 
   // Inaccuracy (EP loss ~ 0.082: 100cp -> 10cp)
   const gInacc = app.classifyLaserMove({
@@ -247,7 +247,7 @@ console.log('2. Testing all 11 Chess.com Game Review classifications & exact 6-t
     bestCp: 100, secondCp: 80, playedCp: 10
   });
   assert.strictEqual(gInacc.classification, 'inaccuracy');
-  assert.strictEqual(gInacc.tier, 4);
+  assert.strictEqual(gInacc.tier, 3);
 
   // Mistake (EP loss ~ 0.165: 80cp -> -100cp, no prior opp blunder)
   const gMistake = app.classifyLaserMove({
@@ -256,7 +256,7 @@ console.log('2. Testing all 11 Chess.com Game Review classifications & exact 6-t
     bestCp: 80, secondCp: 60, playedCp: -100, prevOppEpLoss: 0
   });
   assert.strictEqual(gMistake.classification, 'mistake');
-  assert.strictEqual(gMistake.tier, 5);
+  assert.strictEqual(gMistake.tier, 4);
 
   // Miss (opponent blundered prev turn, big winning reply missed -> dropped back near equal)
   const gMiss = app.classifyLaserMove({
@@ -265,7 +265,7 @@ console.log('2. Testing all 11 Chess.com Game Review classifications & exact 6-t
     bestCp: 350, secondCp: 40, playedCp: 30, prevOppEpLoss: 0.25
   });
   assert.strictEqual(gMiss.classification, 'miss');
-  assert.strictEqual(gMiss.tier, 5);
+  assert.strictEqual(gMiss.tier, 4);
 
   // Blunder (large EP loss >= 0.27 OR allowing new forced mate)
   const gBlunder = app.classifyLaserMove({
@@ -274,7 +274,7 @@ console.log('2. Testing all 11 Chess.com Game Review classifications & exact 6-t
     bestCp: 120, secondCp: 90, playedCp: -350
   });
   assert.strictEqual(gBlunder.classification, 'blunder');
-  assert.strictEqual(gBlunder.tier, 6);
+  assert.strictEqual(gBlunder.tier, 5);
 
   const gMateBlunder = app.classifyLaserMove({
     preState: midPre, postState: midPost, move: midMove, moverColor: 'w',
@@ -294,13 +294,13 @@ console.log('3. Testing Move 1 immunity, independent benchmarks, safe tiers & la
   assert.strictEqual(st.laser.w.benchmarkTier, null);
   assert.strictEqual(st.laser.b.benchmarkTier, null);
 
-  // White Move 1: Blunder (Tier 6) -> Move 1 immune! Sets White benchmark = 6.
+  // White Move 1: Blunder (Tier 5) -> Move 1 immune! Sets White benchmark = 5.
   let r = playAndSettle(st, 'f2', 'f3', 'blunder');
   assert.strictEqual(r.event.lasered, false, 'White Move 1 cannot be lasered even on Blunder');
   assert.strictEqual(r.event.reason, 'move_1');
   st = r.settled;
   assert.strictEqual(st.board[5][5], 'wp', 'f3 pawn remains on board');
-  assert.strictEqual(st.laser.w.benchmarkTier, 6);
+  assert.strictEqual(st.laser.w.benchmarkTier, 5);
   assert.strictEqual(st.laser.b.benchmarkTier, null, 'Black benchmark untouched');
 
   // Black Move 1: Best (Tier 1) -> Move 1 immune! Sets Black benchmark = 1.
@@ -309,37 +309,37 @@ console.log('3. Testing Move 1 immunity, independent benchmarks, safe tiers & la
   st = r.settled;
   assert.strictEqual(st.laser.b.benchmarkTier, 1);
 
-  // White Move 2: Inaccuracy (Tier 4 <= 6) -> SAFE! Benchmark improves to 4.
+  // White Move 2: Inaccuracy (Tier 3 <= 5) -> SAFE! Benchmark improves to 3.
   r = playAndSettle(st, 'e2', 'e4', 'inaccuracy');
-  assert.strictEqual(r.event.lasered, false, 'Tier 4 beats Tier 6 benchmark');
+  assert.strictEqual(r.event.lasered, false, 'Tier 3 beats Tier 5 benchmark');
   st = r.settled;
-  assert.strictEqual(st.laser.w.benchmarkTier, 4);
+  assert.strictEqual(st.laser.w.benchmarkTier, 3);
 
-  // Black Move 2: Forced (Tier 1 <= 1) -> SAFE! Following Best with Forced/Book/Brilliant never fires laser.
-  r = playAndSettle(st, 'd7', 'd5', 'forced');
-  assert.strictEqual(r.event.lasered, false, 'Tier 1 -> Tier 1 (Forced) is safe');
+  // Black Move 2: Excellent (Tier 1 <= 1) -> SAFE! Following Best with Excellent/Forced never fires laser.
+  r = playAndSettle(st, 'd7', 'd5', 'excellent');
+  assert.strictEqual(r.event.lasered, false, 'Tier 1 -> Tier 1 (Excellent) is safe');
   st = r.settled;
   assert.strictEqual(st.laser.b.benchmarkTier, 1);
 
-  // White Move 3: Mistake (Tier 5 > 4) -> LASER FIRES! Moved piece disappears; benchmark becomes 5!
+  // White Move 3: Mistake (Tier 4 > 3) -> LASER FIRES! Moved piece disappears; benchmark becomes 4!
   r = playAndSettle(st, 'g1', 'h3', 'mistake');
-  assert.strictEqual(r.event.lasered, true, 'Dropping from Tier 4 to Tier 5 must fire laser');
+  assert.strictEqual(r.event.lasered, true, 'Dropping from Tier 3 to Tier 4 must fire laser');
   assert.deepStrictEqual(r.event.laserTargetSq, sqCoord('h3'));
   st = r.settled;
   assert.strictEqual(st.board[5][7], null, 'Lasered Knight on h3 must disappear from board');
-  assert.strictEqual(st.laser.w.benchmarkTier, 5, 'Benchmark updates to 5 even when lasered');
+  assert.strictEqual(st.laser.w.benchmarkTier, 4, 'Benchmark updates to 4 even when lasered');
   assert.strictEqual(st.laser.bookBroken, true);
 
-  // Book (Tier 3) -> Good (Tier 3) must NOT laser, and Book (Tier 3) -> Inaccuracy (Tier 4) MUST laser!
+  // Book (Tier 2) -> Good (Tier 2) must NOT laser, and Book (Tier 2) -> Inaccuracy (Tier 3) MUST laser!
   let bkSt = app.createInitialState('laser');
   bkSt = playAndSettle(bkSt, 'e2', 'e4', 'book').settled;
-  assert.strictEqual(bkSt.laser.w.benchmarkTier, 3, 'Book sets benchmark to Tier 3 (same as Good)');
+  assert.strictEqual(bkSt.laser.w.benchmarkTier, 2, 'Book sets benchmark to Tier 2 (same as Good)');
   bkSt = playAndSettle(bkSt, 'e7', 'e5', 'book').settled;
   const goodAfterBook = playAndSettle(bkSt, 'g1', 'f3', 'good');
   assert.strictEqual(goodAfterBook.event.lasered, false, 'Good move after Book must NOT fire laser');
   bkSt = goodAfterBook.settled;
   const inaccAfterBook = playAndSettle(bkSt, 'b8', 'a6', 'inaccuracy');
-  assert.strictEqual(inaccAfterBook.event.lasered, true, 'Inaccuracy (Tier 4) after Book (Tier 3) MUST fire laser');
+  assert.strictEqual(inaccAfterBook.event.lasered, true, 'Inaccuracy (Tier 3) after Book (Tier 2) MUST fire laser');
 }
 console.log('   PASS: Move 1 immunity, per-player benchmarks & tier-drop lasering verified!');
 
@@ -400,7 +400,7 @@ console.log('4. Testing Shield Protection countdown, refresh-to-highest (no stac
   st = r.settled;
   assert.strictEqual(st.board[5][0], 'wn', 'Shielded Knight on a3 survives!');
   assert.strictEqual(st.laser.w.shield, 1);
-  assert.strictEqual(st.laser.w.benchmarkTier, 6, 'Benchmark updates to Blunder (6) after shielded blunder');
+  assert.strictEqual(st.laser.w.benchmarkTier, 5, 'Benchmark updates to Blunder (5) after shielded blunder');
 }
 console.log('   PASS: Exact Shield Protection countdown, refresh-to-highest & blunder deflection verified!');
 
@@ -710,13 +710,13 @@ async function runRuntimeIntegrationTests() {
   `);
   assert.strictEqual(guest.__get('premoveQueue.length'), 1);
 
-  // Resolve White Move 1 grade as 'book' (Tier 3)
-  host.__pendingGradeResolve({ classification: 'book', label: 'Book', tier: 3, epLoss: 0 });
+  // Resolve White Move 1 grade as 'book' (Tier 2)
+  host.__pendingGradeResolve({ classification: 'book', label: 'Book', tier: 2, epLoss: 0 });
   await p1;
 
   assert.strictEqual(host.__get('gameState.laser.phase'), 'idle', 'Host settled Move 1');
   assert.strictEqual(host.__get('clockState.running'), true, 'Opponent clock resumes ONLY after settlement');
-  assert.strictEqual(host.__get('gameState.laser.w.benchmarkTier'), 3);
+  assert.strictEqual(host.__get('gameState.laser.w.benchmarkTier'), 2);
   assert.strictEqual(
     host.__get('gameState.historyFrames[1].meta.laserGrade.classification'),
     'book',
