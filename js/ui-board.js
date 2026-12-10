@@ -792,21 +792,21 @@ function renderStatusAndControls() {
         : '';
 
     if (vDef.laserChess && laserPhase === 'grading') {
-      statusText = 'Stockfish grading move (clocks paused)...' + premoveSuffix;
+      statusText = 'Grading move...' + premoveSuffix;
     } else if (vDef.laserChess && laserPhase === 'lasering') {
-      statusText = 'Laser firing!' + premoveSuffix;
+      statusText = 'Lasered!' + premoveSuffix;
       dom.statusBanner.classList.add('in-check');
     } else if (vDef.laserChess && laserPhase === 'revealing' && gameState.laser?.lastEvent) {
       const ev = gameState.laser.lastEvent;
       if (ev.lasered) {
-        statusText = `${ev.label} — Laser incoming!${premoveSuffix}`;
+        statusText = `${ev.label} — Lasered!${premoveSuffix}`;
         dom.statusBanner.classList.add('in-check');
       } else if (ev.shieldUsed) {
-        statusText = `${ev.label} — Shield absorbed laser!${premoveSuffix}`;
+        statusText = `${ev.label} — Shielded${premoveSuffix}`;
       } else if (ev.shieldEarned > 0) {
         statusText = `${ev.label}! +${ev.shieldEarned} Shield${premoveSuffix}`;
       } else {
-        statusText = `${ev.label}!${premoveSuffix}`;
+        statusText = `${ev.label}${premoveSuffix}`;
       }
     } else if (laserExposedKing) {
       statusText = `${sideLabel} to move — Capture exposed King or lose!${premoveSuffix}`;
@@ -1112,8 +1112,8 @@ function renderMoveHistory() {
           tag.style.backgroundColor = info.bg;
           tag.style.color = info.color || '#ffffff';
           tag.textContent = info.symbol;
-          let tip = `${info.label} (Tier ${lg.tier || info.tier})`;
-          if (lg.lasered) tip += ' — Lasered!';
+          let tip = info.label;
+          if (lg.lasered) tip += ' — Lasered';
           else if (lg.shieldUsed) tip += ' — Shielded';
           else if (lg.shieldEarned > 0) tip += ` (+${lg.shieldEarned} Shield)`;
           tag.title = tip;

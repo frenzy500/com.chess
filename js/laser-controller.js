@@ -1,7 +1,7 @@
 /* Laser Chess Max-Strength Stockfish 19 Grading, Clock Freeze & Laser Animation Controller */
 'use strict';
 
-const LASER_ASSET_QUERY = '?v=20261209c';
+const LASER_ASSET_QUERY = '?v=20261210a';
 const LASER_REVEAL_DELAY_MS = 450;
 const LASER_SAFE_REVEAL_MS = 650;
 const LASER_MISSED_KING_REVEAL_MS = 380;

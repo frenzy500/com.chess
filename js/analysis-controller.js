@@ -1,7 +1,7 @@
 /* Unified Auto-Variant Game Analysis, Full Game Review & Secret "lol" Live Arrows */
 'use strict';
 
-const ANALYSIS_ASSET_QUERY = '?v=20261209c';
+const ANALYSIS_ASSET_QUERY = '?v=20261210a';
 
 const analysisState = {
   enabled: false,          // Explicit Analysis Mode (Eval Bar + Top 3 Lines + Best Arrows + Game Review)

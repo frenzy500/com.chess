@@ -106,7 +106,7 @@ console.log('1. Checking Laser Chess variant registration, Stockfish routing, DO
     app.COACH_DRAW_CLASH_DURATIONS.clashMs >= 2000 && app.COACH_DRAW_CLASH_DURATIONS.explodeMs >= 700,
     'Anime draw beam clash has dramatic multi-second struggle and explosion'
   );
-  assert(indexHtml.includes('id="top-coach-ko"') && indexHtml.includes('id="bottom-coach-ko"'), 'Coach K.O. stamps present');
+  assert(!indexHtml.includes('id="top-coach-ko"') && !indexHtml.includes('SF19 Max'), 'No cheesy KO text or internal SF19/T1 jargon in index.html');
   const levyGeom = app.computeCoachLaserGeometry(
     { left: 100, top: 600, width: 40, height: 40 },
     { left: 300, top: 300, width: 80, height: 80 },

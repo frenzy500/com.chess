@@ -103,7 +103,7 @@ const VARIANT_DEFS = {
   premove: {
     name: 'Premove Chess',
     shortName: 'Premove',
-    description: "Every move is played blind to your opponent's latest reply. Speculative pawn captures & recaptures allowed; sliders stop & capture on intercept; capture the King to win!",
+    description: "Every move is played without seeing your opponent's last move. Pieces stop if intercepted — capture the King to win!",
     allowSelfCapture: false,
     allowDrops: false,
     fogOfWar: false,
@@ -113,7 +113,7 @@ const VARIANT_DEFS = {
   laser: {
     name: 'Laser Chess',
     shortName: 'Laser',
-    description: 'Standard Stockfish grades every move with Chess.com tiers. Drop below your previous move tier and your piece gets lasered! Brilliant (+2) & Great (+1) grant Shield protection.',
+    description: 'Every move is graded by Stockfish. Play worse than your last move and your piece gets lasered! Brilliant (+2) & Great (+1) grant shields.',
     allowSelfCapture: false,
     allowDrops: false,
     fogOfWar: false,

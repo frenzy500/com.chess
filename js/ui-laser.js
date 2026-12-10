@@ -1,7 +1,7 @@
 /* Laser Chess Live HUD, Coach Dual Eye-Laser System & Chess.com Classification Badges */
 'use strict';
 
-const COACH_ASSET_QUERY = '?v=20261209c';
+const COACH_ASSET_QUERY = '?v=20261210a';
 const COACH_FUNNY_HOLD_MS = 1000;
 const COACH_DRAW_CLASH_DURATIONS = Object.freeze({
   chargeMs: 420,
@@ -113,9 +113,6 @@ function resetCoachLaserVisuals() {
   }
   for (const card of [dom.topCoachCard, dom.bottomCoachCard]) {
     if (card) card.classList.remove('is-triggered', 'is-firing', 'is-charging', 'is-clashing', 'is-ko');
-  }
-  for (const ko of [dom.topCoachKo, dom.bottomCoachKo]) {
-    if (ko) ko.classList.add('hidden');
   }
 }
 
@@ -707,12 +704,11 @@ function syncCoachLaserStateFromGame(showHud) {
   }
 }
 
-function renderSingleCoachCard(cardEl, imgEl, koEl, nameEl, sideColor, showHud) {
+function renderSingleCoachCard(cardEl, imgEl, nameEl, sideColor, showHud) {
   if (!cardEl) return;
   cardEl.classList.toggle('hidden', !showHud);
   if (!showHud) {
     cardEl.classList.remove('is-triggered', 'is-firing', 'is-charging', 'is-clashing', 'is-ko');
-    if (koEl) koEl.classList.add('hidden');
     return;
   }
   const coach = LASER_COACHES[sideColor] || LASER_COACHES.w;
@@ -734,9 +730,6 @@ function renderSingleCoachCard(cardEl, imgEl, koEl, nameEl, sideColor, showHud) 
   if (nameEl) {
     nameEl.textContent = coach.name;
   }
-  if (koEl) {
-    koEl.classList.toggle('hidden', !isKo);
-  }
   cardEl.dataset.coachColor = sideColor;
   cardEl.dataset.coachId = coach.id;
   cardEl.dataset.coachState = state;
@@ -750,8 +743,8 @@ function renderSingleCoachCard(cardEl, imgEl, koEl, nameEl, sideColor, showHud) 
 function renderCoachAvatars(showHud) {
   const bottomColor = boardFlipped ? 'b' : 'w';
   const topColor = bottomColor === 'w' ? 'b' : 'w';
-  renderSingleCoachCard(dom.topCoachCard, dom.topCoachImg, dom.topCoachKo, dom.topCoachName, topColor, showHud);
-  renderSingleCoachCard(dom.bottomCoachCard, dom.bottomCoachImg, dom.bottomCoachKo, dom.bottomCoachName, bottomColor, showHud);
+  renderSingleCoachCard(dom.topCoachCard, dom.topCoachImg, dom.topCoachName, topColor, showHud);
+  renderSingleCoachCard(dom.bottomCoachCard, dom.bottomCoachImg, dom.bottomCoachName, bottomColor, showHud);
 }
 
 function renderCoachLaserOverlay(showHud) {
@@ -1160,11 +1153,11 @@ function renderLaserBoardOverlays() {
 
       let pillText = activeEvent.label || info.label;
       if (activeEvent.shieldUsed) {
-        pillText += ' - Shielded!';
+        pillText += ' — Shielded';
       } else if (activeEvent.shieldEarned > 0) {
         pillText += ` (+${activeEvent.shieldEarned} Shield)`;
       } else if (activeEvent.lasered) {
-        pillText += ' - LASER!';
+        pillText += ' — Lasered';
       }
       pill.textContent = pillText;
       frag.appendChild(pill);
@@ -1220,22 +1213,29 @@ function renderLaserBoardOverlays() {
     }
   }
 
-  // 5. Total Annihilation Aftermath (Draw Beam-Clash Explosion)
+  // 5. Clean Draw Aftermath (Scorched empty board + understated site-native draw card)
   if (viewingLive && coachLaserVisual.annihilated && isLaserDrawStatus(gameState.status)) {
     const crater = document.createElement('div');
     crater.className = 'laser-scorch-crater';
     frag.appendChild(crater);
 
-    const banner = document.createElement('div');
-    banner.className = 'laser-annihilation-banner';
+    const drawReasonMap = {
+      stalemate: 'Stalemate',
+      draw_repetition: 'Threefold repetition',
+      draw_50: '50-move rule',
+      draw_material: 'Insufficient material',
+      draw_agreement: 'By agreement'
+    };
+    const card = document.createElement('div');
+    card.className = 'laser-draw-card';
     const title = document.createElement('span');
-    title.className = 'laser-annihilation-title';
-    title.textContent = 'MUTUAL ANNIHILATION';
+    title.className = 'laser-draw-title';
+    title.textContent = 'Draw';
     const sub = document.createElement('span');
-    sub.className = 'laser-annihilation-sub';
-    sub.textContent = 'Levy & Mittens destroyed the entire board — Draw!';
-    banner.append(title, sub);
-    frag.appendChild(banner);
+    sub.className = 'laser-draw-sub';
+    sub.textContent = drawReasonMap[gameState.status] || '1/2 - 1/2';
+    card.append(title, sub);
+    frag.appendChild(card);
     hasElements = true;
   }
 
@@ -1296,19 +1296,19 @@ function renderLaserSideCard(laserMeta, sideColor, isBottomSide) {
 
   const benchLbl = document.createElement('span');
   benchLbl.className = 'laser-bench-label';
-  benchLbl.textContent = 'Target';
+  benchLbl.textContent = 'Last';
 
   const benchVal = document.createElement('span');
   benchVal.className = 'laser-bench-val';
 
   if (side.benchmarkTier === null) {
-    benchVal.textContent = 'Move 1 Safe';
+    benchVal.textContent = 'First move safe';
     benchVal.classList.add('is-safe');
   } else {
     const info = getLaserClassificationInfo(side.benchmarkLabel || 'good');
     benchVal.appendChild(buildLaserBadgeSvg(info.key, 15));
     const txt = document.createElement('span');
-    txt.textContent = `T${side.benchmarkTier} ${info.label}`;
+    txt.textContent = info.label;
     benchVal.appendChild(txt);
     benchVal.style.borderColor = info.bg;
   }
@@ -1366,7 +1366,7 @@ function renderLaserHud() {
       dom.laserPhaseBadge.textContent = 'Grading...';
       dom.laserPhaseBadge.classList.add('is-grading');
     } else if (phase === 'lasering') {
-      dom.laserPhaseBadge.textContent = 'LASER!';
+      dom.laserPhaseBadge.textContent = 'Lasered!';
       dom.laserPhaseBadge.classList.add('is-danger');
     } else if (phase === 'revealing' && lastEvent?.shieldUsed) {
       dom.laserPhaseBadge.textContent = 'Shielded';
@@ -1375,7 +1375,8 @@ function renderLaserHud() {
       dom.laserPhaseBadge.textContent = lastEvent.label;
       dom.laserPhaseBadge.classList.add(lastEvent.lasered ? 'is-danger' : 'is-ok');
     } else {
-      dom.laserPhaseBadge.textContent = 'SF19 Max';
+      dom.laserPhaseBadge.textContent = '';
+      dom.laserPhaseBadge.classList.add('hidden');
     }
   }
 
@@ -1391,15 +1392,15 @@ function renderLaserHud() {
   if (dom.laserEventBanner) {
     dom.laserEventBanner.className = 'laser-event-banner';
     if (exposedKing) {
-      dom.laserEventBanner.textContent = 'Exposed King! Capture it now or your King gets lasered!';
+      dom.laserEventBanner.textContent = 'King exposed! Capture it or lose your King.';
       dom.laserEventBanner.classList.add('is-danger');
     } else if (phase === 'grading') {
-      dom.laserEventBanner.textContent = 'Stockfish grading move (clocks paused)...';
+      dom.laserEventBanner.textContent = 'Grading move...';
       dom.laserEventBanner.classList.add('is-grading');
     } else if (lastEvent) {
       const who = lastEvent.moverColor === 'w' ? 'White' : 'Black';
       if (lastEvent.reason === 'missed_king_capture') {
-        dom.laserEventBanner.textContent = `${who} missed King capture - King lasered!`;
+        dom.laserEventBanner.textContent = `${who} missed the King capture — King lasered!`;
         dom.laserEventBanner.classList.add('is-danger');
       } else if (lastEvent.reason === 'king_capture') {
         dom.laserEventBanner.textContent = `${who} captured the exposed King!`;
@@ -1408,21 +1409,21 @@ function renderLaserHud() {
         dom.laserEventBanner.textContent = `${who} delivered Checkmate!`;
         dom.laserEventBanner.classList.add('is-ok');
       } else if (lastEvent.lasered) {
-        dom.laserEventBanner.textContent = `${who}: ${lastEvent.label} (T${lastEvent.prevTier}->T${lastEvent.tier}) - LASERED!`;
+        dom.laserEventBanner.textContent = `${who}: ${lastEvent.label} — lasered!`;
         dom.laserEventBanner.classList.add('is-danger');
       } else if (lastEvent.shieldUsed) {
-        dom.laserEventBanner.textContent = `${who}: ${lastEvent.label} - Shield saved piece (${lastEvent.shieldAfter} left)`;
+        dom.laserEventBanner.textContent = `${who}: ${lastEvent.label} — saved by shield`;
         dom.laserEventBanner.classList.add('is-shield');
       } else if (lastEvent.shieldEarned > 0) {
         dom.laserEventBanner.textContent = `${who}: ${lastEvent.label}! +${lastEvent.shieldEarned} Shield`;
         dom.laserEventBanner.classList.add('is-shield');
       } else if (lastEvent.reason === 'move_1') {
-        dom.laserEventBanner.textContent = `${who} Move 1: ${lastEvent.label} (sets T${lastEvent.tier} benchmark)`;
+        dom.laserEventBanner.textContent = `${who}'s first move: ${lastEvent.label}`;
       } else {
-        dom.laserEventBanner.textContent = `${who}: ${lastEvent.label} (T${lastEvent.tier} - Safe)`;
+        dom.laserEventBanner.textContent = `${who}: ${lastEvent.label} — safe`;
       }
     } else {
-      dom.laserEventBanner.textContent = 'Match or beat your previous move tier to stay safe.';
+      dom.laserEventBanner.textContent = 'Match or beat your last move to stay safe.';
     }
   }
 }
