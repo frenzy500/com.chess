@@ -65,6 +65,7 @@ function cacheDom() {
   dom.topCoachCard = document.getElementById('top-coach-card');
   dom.topCoachImg = document.getElementById('top-coach-img');
   dom.topCoachName = document.getElementById('top-coach-name');
+  dom.topCoachBubble = document.getElementById('top-coach-bubble');
   dom.topClock = document.getElementById('top-clock');
 
   dom.bottomSwatch = document.getElementById('bottom-color-swatch');
@@ -78,6 +79,7 @@ function cacheDom() {
   dom.bottomCoachCard = document.getElementById('bottom-coach-card');
   dom.bottomCoachImg = document.getElementById('bottom-coach-img');
   dom.bottomCoachName = document.getElementById('bottom-coach-name');
+  dom.bottomCoachBubble = document.getElementById('bottom-coach-bubble');
   dom.bottomClock = document.getElementById('bottom-clock');
 
   dom.soundToggleBtn = document.getElementById('sound-toggle-btn');

@@ -553,6 +553,76 @@ body.laser-mode .player-bar .player-right {
   color: #ffd1d6;
 }
 
+.coach-avatar-card.is-angry {
+  border-color: #ff2438;
+  background: #47161c;
+  box-shadow:
+    0 0 18px rgba(255, 26, 40, 0.78),
+    0 0 32px rgba(255, 0, 0, 0.32);
+  animation: coachAngryTremor 130ms linear infinite;
+}
+
+.coach-avatar-card.is-angry .coach-avatar-name {
+  color: #ffd6db;
+}
+
+@keyframes coachAngryTremor {
+  0%, 100% {
+    transform: translate(0, 0) scale(1.03);
+  }
+  25% {
+    transform: translate(-1.5px, 1px) scale(1.04);
+  }
+  50% {
+    transform: translate(1.5px, -0.5px) scale(1.03);
+  }
+  75% {
+    transform: translate(-1px, -1px) scale(1.04);
+  }
+}
+
+/* Authentic Chess.com-style Coach Speech Bubble */
+.coach-speech-bubble {
+  position: absolute;
+  left: calc(100% + 12px);
+  top: 50%;
+  transform: translateY(-50%);
+  background: #ffffff;
+  color: #1f1e1c;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.25;
+  padding: 8px 12px;
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
+  z-index: 40;
+  pointer-events: none;
+  animation: coachBubblePop 190ms cubic-bezier(0.2, 0.9, 0.3, 1.15) forwards;
+}
+
+.coach-speech-bubble::before {
+  content: "";
+  position: absolute;
+  right: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  border-width: 7px 8px 7px 0;
+  border-style: solid;
+  border-color: transparent #ffffff transparent transparent;
+}
+
+@keyframes coachBubblePop {
+  0% {
+    opacity: 0;
+    transform: translateY(-50%) translateX(-6px) scale(0.86);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(-50%) translateX(0) scale(1);
+  }
+}
+
 .coach-avatar-card.is-charging {
   border-color: #ff6b2b;
   background: #461f18;
@@ -792,6 +862,14 @@ body.laser-mode .player-bar .player-right {
 
   .laser-draw-title {
     font-size: 15px;
+  }
+
+  .coach-speech-bubble {
+    left: calc(100% + 8px);
+    max-width: 140px;
+    white-space: normal;
+    font-size: 11px;
+    padding: 6px 8px;
   }
 }
 

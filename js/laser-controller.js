@@ -1,10 +1,11 @@
 /* Laser Chess Max-Strength Stockfish 19 Grading, Clock Freeze & Laser Animation Controller */
 'use strict';
 
-const LASER_ASSET_QUERY = '?v=20261210a';
+const LASER_ASSET_QUERY = '?v=20261210b';
 const LASER_REVEAL_DELAY_MS = 450;
 const LASER_SAFE_REVEAL_MS = 650;
-const LASER_MISSED_KING_REVEAL_MS = 380;
+const LASER_MISSED_KING_REVEAL_MS = 1650;
+const LASER_MISSED_KING_BEAM_MS = 460;
 const LASER_BEAM_DURATION_MS = 360;
 const LASER_PRE_EVAL_MOVETIME_MS = 1050;
 const LASER_BEFORE_MOVETIME_MS = 680;
@@ -528,7 +529,7 @@ function beginLaserMoveResolution(prevState, postMoveState, move, options = {}) 
       wasAtLive,
       isHostOnline,
       revealMs: options.instant ? 0 : LASER_MISSED_KING_REVEAL_MS,
-      beamMs: options.instant ? 0 : LASER_BEAM_DURATION_MS
+      beamMs: options.instant ? 0 : LASER_MISSED_KING_BEAM_MS
     });
   }
 

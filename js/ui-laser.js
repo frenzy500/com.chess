@@ -1,8 +1,9 @@
 /* Laser Chess Live HUD, Coach Dual Eye-Laser System & Chess.com Classification Badges */
 'use strict';
 
-const COACH_ASSET_QUERY = '?v=20261210a';
+const COACH_ASSET_QUERY = '?v=20261210b';
 const COACH_FUNNY_HOLD_MS = 1000;
+const COACH_MISSED_KING_LINE = 'what the fuck are you doing';
 const COACH_DRAW_CLASH_DURATIONS = Object.freeze({
   chargeMs: 420,
   clashMs: 2200,
@@ -39,6 +40,9 @@ const LASER_COACHES = Object.freeze({
 
 const coachLaserVisual = {
   preloaded: false,
+  angryColor: null,      // 'w' | 'b' during pre-laser angry staredown (missed King capture)
+  speechColor: null,     // 'w' | 'b' showing coach speech bubble
+  speechText: '',
   firingColor: null,     // 'w' | 'b' while single-piece dual eye-lasers are firing
   firingTargetSq: null,  // { r, c } target square being lasered
   holdColor: null,       // 'w' | 'b' during 1.0s post-fire funny face hold
@@ -92,6 +96,9 @@ function resetCoachLaserVisuals() {
     coachLaserVisual.holdTimer = null;
   }
   cancelCoachDrawClashAnimation();
+  coachLaserVisual.angryColor = null;
+  coachLaserVisual.speechColor = null;
+  coachLaserVisual.speechText = '';
   coachLaserVisual.firingColor = null;
   coachLaserVisual.firingTargetSq = null;
   coachLaserVisual.holdColor = null;
@@ -112,7 +119,13 @@ function resetCoachLaserVisuals() {
     dom.boardShell.classList.remove('laser-clash-shake', 'laser-clash-shake-intense', 'laser-annihilated');
   }
   for (const card of [dom.topCoachCard, dom.bottomCoachCard]) {
-    if (card) card.classList.remove('is-triggered', 'is-firing', 'is-charging', 'is-clashing', 'is-ko');
+    if (card) card.classList.remove('is-triggered', 'is-angry', 'is-firing', 'is-charging', 'is-clashing', 'is-ko');
+  }
+  for (const bubble of [dom.topCoachBubble, dom.bottomCoachBubble]) {
+    if (bubble) {
+      bubble.textContent = '';
+      bubble.classList.add('hidden');
+    }
   }
 }
 
@@ -123,6 +136,7 @@ function getCoachAvatarStateForSide(sideColor) {
     return 'clashing';
   }
   if (coachLaserVisual.firingColor === sideColor) return 'firing';
+  if (coachLaserVisual.angryColor === sideColor) return 'angry';
   if (coachLaserVisual.permanentColor === sideColor || coachLaserVisual.holdColor === sideColor) {
     return 'triggered';
   }
@@ -654,17 +668,43 @@ function syncCoachLaserStateFromGame(showHud) {
     resetCoachLaserVisuals();
   }
 
+  // Missed King Capture: Angry staredown + speech bubble beat BEFORE lasering the King!
+  if (viewingLive && phase === 'revealing' && ev?.reason === 'missed_king_capture' && ev.moverColor) {
+    if (coachLaserVisual.holdTimer) {
+      clearTimeout(coachLaserVisual.holdTimer);
+      coachLaserVisual.holdTimer = null;
+    }
+    coachLaserVisual.angryColor = ev.moverColor;
+    coachLaserVisual.speechColor = ev.moverColor;
+    coachLaserVisual.speechText = COACH_MISSED_KING_LINE;
+    coachLaserVisual.firingColor = null;
+    coachLaserVisual.firingTargetSq = null;
+    coachLaserVisual.holdColor = ev.moverColor;
+    coachLaserVisual.permanentColor = null;
+    return;
+  }
+
   if (viewingLive && phase === 'lasering' && ev?.lasered && ev.laserTargetSq) {
     if (coachLaserVisual.holdTimer) {
       clearTimeout(coachLaserVisual.holdTimer);
       coachLaserVisual.holdTimer = null;
     }
+    coachLaserVisual.angryColor = null;
     coachLaserVisual.firingColor = ev.moverColor;
     coachLaserVisual.firingTargetSq = { r: ev.laserTargetSq.r, c: ev.laserTargetSq.c };
     coachLaserVisual.holdColor = ev.moverColor;
     coachLaserVisual.permanentColor = null;
+    if (ev.reason === 'missed_king_capture') {
+      coachLaserVisual.speechColor = ev.moverColor;
+      coachLaserVisual.speechText = COACH_MISSED_KING_LINE;
+    } else {
+      coachLaserVisual.speechColor = null;
+      coachLaserVisual.speechText = '';
+    }
     return;
   }
+
+  coachLaserVisual.angryColor = null;
 
   // Transitioned out of active firing -> dissipate beam & start 1.0s funny face hold (or lock on laser_king!)
   if (coachLaserVisual.firingColor !== null) {
@@ -680,7 +720,13 @@ function syncCoachLaserStateFromGame(showHud) {
       }
       coachLaserVisual.permanentColor = ev?.moverColor || firedBy;
       coachLaserVisual.holdColor = coachLaserVisual.permanentColor;
+      if (ev?.reason === 'missed_king_capture') {
+        coachLaserVisual.speechColor = coachLaserVisual.permanentColor;
+        coachLaserVisual.speechText = COACH_MISSED_KING_LINE;
+      }
     } else {
+      coachLaserVisual.speechColor = null;
+      coachLaserVisual.speechText = '';
       if (coachLaserVisual.holdTimer) clearTimeout(coachLaserVisual.holdTimer);
       coachLaserVisual.holdColor = firedBy;
       coachLaserVisual.holdTimer = setTimeout(() => {
@@ -698,26 +744,41 @@ function syncCoachLaserStateFromGame(showHud) {
   } else if (gameState.status === 'laser_king' && ev?.lasered && ev.moverColor) {
     coachLaserVisual.permanentColor = ev.moverColor;
     coachLaserVisual.holdColor = ev.moverColor;
-  } else if (gameState.status === 'playing' && coachLaserVisual.permanentColor !== null) {
-    coachLaserVisual.permanentColor = null;
-    coachLaserVisual.holdColor = null;
+    if (ev.reason === 'missed_king_capture') {
+      coachLaserVisual.speechColor = ev.moverColor;
+      coachLaserVisual.speechText = COACH_MISSED_KING_LINE;
+    }
+  } else if (gameState.status === 'playing') {
+    if (coachLaserVisual.permanentColor !== null) {
+      coachLaserVisual.permanentColor = null;
+      coachLaserVisual.holdColor = null;
+    }
+    if (coachLaserVisual.speechColor !== null) {
+      coachLaserVisual.speechColor = null;
+      coachLaserVisual.speechText = '';
+    }
   }
 }
 
-function renderSingleCoachCard(cardEl, imgEl, nameEl, sideColor, showHud) {
+function renderSingleCoachCard(cardEl, imgEl, nameEl, bubbleEl, sideColor, showHud) {
   if (!cardEl) return;
   cardEl.classList.toggle('hidden', !showHud);
   if (!showHud) {
-    cardEl.classList.remove('is-triggered', 'is-firing', 'is-charging', 'is-clashing', 'is-ko');
+    cardEl.classList.remove('is-triggered', 'is-angry', 'is-firing', 'is-charging', 'is-clashing', 'is-ko');
+    if (bubbleEl) {
+      bubbleEl.textContent = '';
+      bubbleEl.classList.add('hidden');
+    }
     return;
   }
   const coach = LASER_COACHES[sideColor] || LASER_COACHES.w;
   const state = getCoachAvatarStateForSide(sideColor);
   const isFiring = state === 'firing';
+  const isAngry = state === 'angry';
   const isCharging = state === 'charging';
   const isClashing = state === 'clashing';
   const isKo = state === 'ko';
-  const isTriggered = isFiring || isCharging || isClashing || isKo || state === 'triggered';
+  const isTriggered = isFiring || isAngry || isCharging || isClashing || isKo || state === 'triggered';
   const wantSrc = isTriggered ? coach.laserSrc : coach.normalSrc;
 
   if (imgEl) {
@@ -730,10 +791,18 @@ function renderSingleCoachCard(cardEl, imgEl, nameEl, sideColor, showHud) {
   if (nameEl) {
     nameEl.textContent = coach.name;
   }
+  if (bubbleEl) {
+    const showSpeech = Boolean(
+      isViewingLive() && coachLaserVisual.speechColor === sideColor && coachLaserVisual.speechText
+    );
+    bubbleEl.textContent = showSpeech ? coachLaserVisual.speechText : '';
+    bubbleEl.classList.toggle('hidden', !showSpeech);
+  }
   cardEl.dataset.coachColor = sideColor;
   cardEl.dataset.coachId = coach.id;
   cardEl.dataset.coachState = state;
-  cardEl.classList.toggle('is-triggered', isTriggered && !isKo);
+  cardEl.classList.toggle('is-triggered', isTriggered && !isKo && !isAngry);
+  cardEl.classList.toggle('is-angry', isAngry);
   cardEl.classList.toggle('is-firing', isFiring);
   cardEl.classList.toggle('is-charging', isCharging);
   cardEl.classList.toggle('is-clashing', isClashing);
@@ -743,8 +812,8 @@ function renderSingleCoachCard(cardEl, imgEl, nameEl, sideColor, showHud) {
 function renderCoachAvatars(showHud) {
   const bottomColor = boardFlipped ? 'b' : 'w';
   const topColor = bottomColor === 'w' ? 'b' : 'w';
-  renderSingleCoachCard(dom.topCoachCard, dom.topCoachImg, dom.topCoachName, topColor, showHud);
-  renderSingleCoachCard(dom.bottomCoachCard, dom.bottomCoachImg, dom.bottomCoachName, bottomColor, showHud);
+  renderSingleCoachCard(dom.topCoachCard, dom.topCoachImg, dom.topCoachName, dom.topCoachBubble, topColor, showHud);
+  renderSingleCoachCard(dom.bottomCoachCard, dom.bottomCoachImg, dom.bottomCoachName, dom.bottomCoachBubble, bottomColor, showHud);
 }
 
 function renderCoachLaserOverlay(showHud) {
@@ -1142,8 +1211,8 @@ function renderLaserBoardOverlays() {
     frag.appendChild(badgeWrap);
     hasElements = true;
 
-    // Show public grade label callout during revealing & lasering beats (Rule 6.2)
-    if (viewingLive && (phase === 'revealing' || phase === 'lasering')) {
+    // Show public grade label callout during revealing & lasering beats (skip for missed King capture so the coach speech bubble owns the beat!)
+    if (viewingLive && (phase === 'revealing' || phase === 'lasering') && activeEvent.reason !== 'missed_king_capture') {
       const info = getLaserClassificationInfo(activeEvent.classification);
       const pill = document.createElement('div');
       pill.className = 'laser-grade-pill' + (activeEvent.lasered ? ' is-danger' : activeEvent.shieldUsed ? ' is-shielded' : '');
