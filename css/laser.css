@@ -136,46 +136,6 @@
   }
 }
 
-/* Dramatic Vertical Laser Beam Strike + Plasma Vaporize Impact */
-.laser-beam-strike {
-  position: absolute;
-  top: 0;
-  width: 10px;
-  transform: translateX(-50%);
-  background: linear-gradient(
-    90deg,
-    rgba(255, 45, 95, 0.15) 0%,
-    #ff2d64 25%,
-    #fff5f8 50%,
-    #ff2d64 75%,
-    rgba(255, 45, 95, 0.15) 100%
-  );
-  box-shadow: 0 0 16px #ff2d64, 0 0 30px rgba(255, 45, 95, 0.72);
-  border-radius: 0 0 6px 6px;
-  transform-origin: top center;
-  z-index: 19;
-  animation: laserBeamSweep 650ms cubic-bezier(0.18, 0.89, 0.32, 1) forwards;
-}
-
-@keyframes laserBeamSweep {
-  0% {
-    transform: translateX(-50%) scaleY(0) scaleX(0.5);
-    opacity: 0.9;
-  }
-  18% {
-    transform: translateX(-50%) scaleY(1) scaleX(1.35);
-    opacity: 1;
-  }
-  68% {
-    transform: translateX(-50%) scaleY(1) scaleX(1);
-    opacity: 0.95;
-  }
-  100% {
-    transform: translateX(-50%) scaleY(1) scaleX(0.12);
-    opacity: 0;
-  }
-}
-
 .laser-shockwave-ring {
   position: absolute;
   width: 12.5%;
@@ -1012,14 +972,41 @@ body.laser-mode .player-bar .player-right {
   }
 }
 
-/* Desktop Left Side-Tray Layout (>= 1120px) matching Dice & Schrodinger */
-@media (min-width: 1120px) {
+@media (max-width: 440px) {
+  body.laser-mode .player-bar {
+    min-height: 56px;
+    gap: 4px;
+  }
+
+  .coach-avatar-frame {
+    width: 44px;
+    height: 44px;
+  }
+
+  .coach-avatar-name {
+    font-size: 9px;
+  }
+}
+
+/* Intermediate Desktop / Tablet-Landscape Breakpoint (901px–1119px): prevent vertical coach + HUD overflow */
+@media (min-width: 901px) and (max-width: 1119px) {
   body.laser-mode {
-    --board-size: min(65vh, calc(100vw - 635px), 600px);
+    --board-size: min(46vh, calc(100vw - 410px), 460px);
   }
 
   body.eval-bar-active.laser-mode {
-    --board-size: min(65vh, calc(100vw - 675px), 590px);
+    --board-size: min(46vh, calc(100vw - 446px), 450px);
+  }
+}
+
+/* Desktop Left Side-Tray Layout (>= 1120px) matching Dice & Schrodinger */
+@media (min-width: 1120px) {
+  body.laser-mode {
+    --board-size: min(60vh, calc(100vw - 635px), 600px);
+  }
+
+  body.eval-bar-active.laser-mode {
+    --board-size: min(60vh, calc(100vw - 675px), 590px);
   }
 
   body.laser-mode .board-column {

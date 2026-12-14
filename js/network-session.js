@@ -39,6 +39,19 @@ function commitHostClockTurn(moverColor) {
   return true;
 }
 
+// Freezes active turn clock cleanly while deducting elapsed time so clocks never jump backwards
+function pauseClockPreserveElapsed() {
+  if (!clockState.timed) return;
+  const now = getNowPerf();
+  if (clockState.running && gameState.status === 'playing') {
+    const elapsed = Math.max(0, now - clockState.lastSyncPerf);
+    const activeKey = gameState.turn === 'w' ? 'whiteMs' : 'blackMs';
+    clockState[activeKey] = Math.max(0, clockState[activeKey] - elapsed);
+  }
+  clockState.running = false;
+  clockState.lastSyncPerf = now;
+}
+
 function tickClocksUIAndAuthority() {
   if (typeof document === 'undefined') return;
   if (!clockState.timed) return;
@@ -332,11 +345,11 @@ function handleHostIncomingData(data) {
   if (data.type === 'secret_pick') {
     if (gameState.status !== 'secret_pick') return;
     if (typeof data.col !== 'number' || data.col < 0 || data.col > 7) return;
-    assignSecretQueen(gameState, guestColor, data.col);
+    const pickRow = Number.isInteger(data.row) && data.row >= 0 && data.row < BOARD_SIZE ? data.row : null;
+    assignSecretQueen(gameState, guestColor, data.col, pickRow);
     if (gameState.secretQueens.w.picked && gameState.secretQueens.b.picked) {
       gameState.status = 'playing';
       clockState.running = clockState.timed;
-      clockState.lastTick = Date.now();
       clockState.lastSyncPerf = getNowPerf();
       playSound('gameStart');
     }
@@ -355,7 +368,6 @@ function handleHostIncomingData(data) {
         gameState.historyFrames[0].teleporters = cloneTeleportersMeta(gameState.teleporters);
       }
       clockState.running = clockState.timed;
-      clockState.lastTick = Date.now();
       clockState.lastSyncPerf = getNowPerf();
       playSound('gameStart');
     }
@@ -524,9 +536,9 @@ function handleHostIncomingData(data) {
     if (net.drawOfferedBy === net.myColor) {
       // Both players offered a draw -> mutual agreement
       if (typeof stopLaserEngineWork === 'function') stopLaserEngineWork();
+      pauseClockPreserveElapsed();
       gameState.status = 'draw_agreement';
       gameState.winner = null;
-      clockState.running = false;
       net.drawOfferedBy = null;
       reconcileInteractionAfterTurnChange();
       playSound('gameEnd');
@@ -538,9 +550,9 @@ function handleHostIncomingData(data) {
   } else if (data.type === 'draw_accept') {
     if (gameState.status !== 'playing' || net.drawOfferedBy !== net.myColor) return;
     if (typeof stopLaserEngineWork === 'function') stopLaserEngineWork();
+    pauseClockPreserveElapsed();
     gameState.status = 'draw_agreement';
     gameState.winner = null;
-    clockState.running = false;
     net.drawOfferedBy = null;
     reconcileInteractionAfterTurnChange();
     playSound('gameEnd');
@@ -553,18 +565,30 @@ function handleHostIncomingData(data) {
       renderAll();
     }
   } else if (data.type === 'resign') {
-    if (gameState.status !== 'playing') return;
+    if (
+      gameState.status !== 'playing' &&
+      gameState.status !== 'secret_pick' &&
+      gameState.status !== 'teleport_pick'
+    ) {
+      return;
+    }
     if (typeof stopLaserEngineWork === 'function') stopLaserEngineWork();
+    pauseClockPreserveElapsed();
     gameState.status = 'resigned';
     gameState.winner = net.myColor;
-    clockState.running = false;
     net.drawOfferedBy = null;
     reconcileInteractionAfterTurnChange();
     playSound('gameEnd');
     broadcastHostState();
     renderAll();
   } else if (data.type === 'rematch_request') {
-    if (gameState.status === 'playing') return;
+    if (
+      gameState.status === 'playing' ||
+      gameState.status === 'secret_pick' ||
+      gameState.status === 'teleport_pick'
+    ) {
+      return;
+    }
     net.peerRematchWanted = true;
     if (net.myRematchWanted) {
       startNewMatchAsHost(true);
@@ -747,8 +771,23 @@ function handleGuestIncomingData(data) {
         net.currentMatchId = data.matchId;
       }
       net.roomLocked = true;
+      net.myRematchWanted = false;
+      net.peerRematchWanted = false;
+      net.pendingOptimisticPly = null;
       opponentDisconnected = false;
       clearOpponentDisconnectGraceTimer();
+      clockState.lowTimeWarned = false;
+      premoveQueue = [];
+      if (typeof setAnalysisModeEnabled === 'function' && typeof analysisState !== 'undefined' && analysisState.enabled) {
+        setAnalysisModeEnabled(false);
+      }
+      if (typeof clearGameReviewData === 'function') {
+        clearGameReviewData();
+      }
+      clearBoardTransientUI();
+      if (typeof resetLaserRuntimeForNewMatch === 'function') {
+        resetLaserRuntimeForNewMatch();
+      }
       setGameFeedback('');
       playSound('gameStart');
     }
@@ -936,8 +975,18 @@ function handleGuestIncomingData(data) {
       reconcileInteractionAfterTurnChange();
     }
     renderAll();
+    if (wasJoining) {
+      setMobileTab('play');
+      scrollBoardIntoViewOnMobile();
+    }
   } else if (data.type === 'rematch_request') {
-    if (gameState.status === 'playing') return;
+    if (
+      gameState.status === 'playing' ||
+      gameState.status === 'secret_pick' ||
+      gameState.status === 'teleport_pick'
+    ) {
+      return;
+    }
     net.peerRematchWanted = true;
     renderAll();
   } else if (data.type === 'chat_msg') {
@@ -1443,6 +1492,12 @@ function createGameRoom(retryCount = 0) {
   const savedName = net.myName;
   cleanupNetworkSession();
   net.myName = savedName;
+  if (typeof setAnalysisModeEnabled === 'function' && typeof analysisState !== 'undefined' && analysisState.enabled) {
+    setAnalysisModeEnabled(false);
+  }
+  if (typeof clearGameReviewData === 'function') {
+    clearGameReviewData();
+  }
   setGameFeedback('');
 
   const code = generateGameCode();
@@ -1484,11 +1539,6 @@ function createGameRoom(retryCount = 0) {
     );
     const isClaimedOwner = isSameClient || (!incomingClientId && (isSameRemotePeer || isPendingPeer));
 
-    const isGameActive =
-      net.mode === 'online' &&
-      (gameState.status === 'playing' ||
-        gameState.status === 'secret_pick' ||
-        gameState.status === 'teleport_pick');
     const isStalePending = Boolean(
       net.mode === 'waiting' &&
         !net.guestClientId &&
@@ -1622,6 +1672,12 @@ function joinGameRoom(rawCode) {
   const savedName = net.myName;
   cleanupNetworkSession();
   net.myName = savedName;
+  if (typeof setAnalysisModeEnabled === 'function' && typeof analysisState !== 'undefined' && analysisState.enabled) {
+    setAnalysisModeEnabled(false);
+  }
+  if (typeof clearGameReviewData === 'function') {
+    clearGameReviewData();
+  }
   setGameFeedback('');
 
   net.mode = 'joining';

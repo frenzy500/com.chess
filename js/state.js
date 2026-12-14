@@ -130,6 +130,7 @@ let previewArrow = null;       // Live arrow while right-click dragging
 let resignConfirmTimer = null;
 let opponentDisconnected = false;
 let secretPickCol = null;
+let secretPickSq = null;       // { r, c } selected pawn square during secret_pick setup (supports custom ranks)
 let teleportPickSq = null;     // { r, c } selected during teleport_pick setup
 let pendingTeleportChoice = null; // { from, to, color, viaDrag } when First Teleport overlaps a normal move
 
@@ -228,7 +229,6 @@ let premoveLocalPhase = 'play'; // 'play' | 'review' | 'handoff' (Local pass-and
 let premoveLocalViewer = null;  // 'w' | 'b' | null
 let premoveOutcomeNotice = '';
 let premovePendingMove = null;
-let premoveAutoPassTimer = null;
 
 // --- Variant-Safe Multi-Premove Projection, Promotion & Seamless Turn Transitions ---
 

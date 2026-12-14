@@ -1050,7 +1050,25 @@ function initUI() {
 
   if (dom.secretRandomBtn) {
     dom.secretRandomBtn.addEventListener('click', () => {
-      secretPickCol = Math.floor(Math.random() * 8);
+      if (gameState.status !== 'secret_pick') return;
+      const pickColor =
+        net.mode === 'online' || net.mode === 'bot'
+          ? net.myColor
+          : !gameState.secretQueens?.w?.picked
+            ? 'w'
+            : 'b';
+      const pawns = [];
+      for (let r = 0; r < BOARD_SIZE; r++) {
+        for (let c = 0; c < BOARD_SIZE; c++) {
+          if (gameState.board[r]?.[c] === pickColor + 'p') {
+            pawns.push({ r, c });
+          }
+        }
+      }
+      if (pawns.length === 0) return;
+      const chosen = pawns[Math.floor(Math.random() * pawns.length)];
+      secretPickSq = chosen;
+      secretPickCol = chosen.c;
       if (dom.secretConfirmBtn) dom.secretConfirmBtn.disabled = false;
       renderBoard();
     });
@@ -1058,11 +1076,14 @@ function initUI() {
 
   if (dom.secretConfirmBtn) {
     dom.secretConfirmBtn.addEventListener('click', () => {
-      if (secretPickCol === null) return;
+      if (secretPickSq === null && secretPickCol === null) return;
       if (gameState.status !== 'secret_pick') return;
+      const chosenCol = secretPickSq ? secretPickSq.c : secretPickCol;
+      const chosenRow = secretPickSq ? secretPickSq.r : null;
 
       if (net.mode === 'bot') {
-        assignSecretQueen(gameState, net.myColor, secretPickCol);
+        assignSecretQueen(gameState, net.myColor, chosenCol, chosenRow);
+        secretPickSq = null;
         secretPickCol = null;
         if (!gameState.secretQueens[botRuntime.botColor]?.picked) {
           assignSecretQueen(
@@ -1079,37 +1100,44 @@ function initUI() {
         scheduleBotActionIfNeeded();
       } else if (net.mode === 'online') {
         if (net.role === 'host') {
-          assignSecretQueen(gameState, net.myColor, secretPickCol);
+          assignSecretQueen(gameState, net.myColor, chosenCol, chosenRow);
+          secretPickSq = null;
           secretPickCol = null;
           if (gameState.secretQueens.w.picked && gameState.secretQueens.b.picked) {
             gameState.status = 'playing';
             clockState.running = clockState.timed;
-            clockState.lastTick = Date.now();
             clockState.lastSyncPerf = getNowPerf();
             playSound('gameStart');
           }
           broadcastHostState();
           renderAll();
         } else if (net.role === 'guest') {
-          sendPacket(net.conn, { type: 'secret_pick', col: secretPickCol });
+          sendPacket(net.conn, { type: 'secret_pick', col: chosenCol, row: chosenRow });
           if (gameState.secretQueens && gameState.secretQueens[net.myColor]) {
             gameState.secretQueens[net.myColor].picked = true;
             gameState.secretQueens[net.myColor].sq = {
-              r: net.myColor === 'w' ? 6 : 1,
-              c: secretPickCol
+              r: chosenRow !== null ? chosenRow : net.myColor === 'w' ? 6 : 1,
+              c: chosenCol
             };
           }
+          secretPickSq = null;
           secretPickCol = null;
           renderAll();
         }
       } else {
         const whitePicked = Boolean(gameState.secretQueens?.w?.picked);
         if (!whitePicked) {
-          assignSecretQueen(gameState, 'w', secretPickCol);
+          assignSecretQueen(gameState, 'w', chosenCol, chosenRow);
+          secretPickSq = null;
           secretPickCol = null;
+          if (gameState.secretQueens?.b?.picked) {
+            gameState.status = 'playing';
+            playSound('gameStart');
+          }
           renderAll();
         } else {
-          assignSecretQueen(gameState, 'b', secretPickCol);
+          assignSecretQueen(gameState, 'b', chosenCol, chosenRow);
+          secretPickSq = null;
           secretPickCol = null;
           gameState.status = 'playing';
           playSound('gameStart');
@@ -1165,7 +1193,6 @@ function initUI() {
               gameState.historyFrames[0].teleporters = cloneTeleportersMeta(gameState.teleporters);
             }
             clockState.running = clockState.timed;
-            clockState.lastTick = Date.now();
             clockState.lastSyncPerf = getNowPerf();
             playSound('gameStart');
           }
@@ -1339,14 +1366,7 @@ function initUI() {
     dom.pgnCopyFenBtn.addEventListener('click', () => {
       const st = buildStateAtPly(viewPly);
       const fen = stateToFEN(st, st.variant === 'crazyhouse');
-      copyText(fen).then((ok) => {
-        if (dom.pgnCopyFenBtn) {
-          dom.pgnCopyFenBtn.textContent = ok ? 'FEN Copied!' : 'Copy Failed';
-          setTimeout(() => {
-            if (dom.pgnCopyFenBtn) dom.pgnCopyFenBtn.textContent = 'Copy Current FEN';
-          }, 1500);
-        }
-      });
+      copyTextWithFeedback(fen, dom.pgnCopyFenBtn, 'Copy Current FEN');
     });
   }
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {

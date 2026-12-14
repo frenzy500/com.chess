@@ -428,9 +428,21 @@ function createCustomState(config = {}) {
         b: config.secretQueens.b ? { ...config.secretQueens.b } : { sq: null, revealed: false, picked: false }
       };
     } else {
+      let hasWPawn = false;
+      let hasBPawn = false;
+      for (let r = 0; r < BOARD_SIZE; r++) {
+        for (let c = 0; c < BOARD_SIZE; c++) {
+          if (customBoard[r][c] === 'wp') hasWPawn = true;
+          else if (customBoard[r][c] === 'bp') hasBPawn = true;
+        }
+      }
       secretQueens = {
-        w: { sq: null, revealed: false, picked: false },
-        b: { sq: null, revealed: false, picked: false }
+        w: hasWPawn
+          ? { sq: null, revealed: false, picked: false }
+          : { sq: null, revealed: true, picked: true },
+        b: hasBPawn
+          ? { sq: null, revealed: false, picked: false }
+          : { sq: null, revealed: true, picked: true }
       };
     }
   }
@@ -923,6 +935,7 @@ function getPremoveTargetsForSquare(state, r, c, color) {
     turn: color,
     castling: state.castling,
     enPassant: null,
+    secretQueens: state.secretQueens || null,
     _schrodingerSourceState: state
   };
   for (const m of generatePseudoMoves(soloState, r, c, false)) addTarget(m.to.r, m.to.c);
@@ -1272,6 +1285,29 @@ function assignSecretQueen(state, color, col, row = null) {
     revealed: false,
     picked: true
   };
+  if (
+    Array.isArray(state.moveHistory) &&
+    state.moveHistory.length === 0 &&
+    Array.isArray(state.historyFrames) &&
+    state.historyFrames.length > 0
+  ) {
+    state.historyFrames[0].secretQueens = {
+      w: state.secretQueens.w
+        ? {
+            sq: state.secretQueens.w.sq ? { ...state.secretQueens.w.sq } : null,
+            revealed: Boolean(state.secretQueens.w.revealed),
+            picked: Boolean(state.secretQueens.w.picked)
+          }
+        : null,
+      b: state.secretQueens.b
+        ? {
+            sq: state.secretQueens.b.sq ? { ...state.secretQueens.b.sq } : null,
+            revealed: Boolean(state.secretQueens.b.revealed),
+            picked: Boolean(state.secretQueens.b.picked)
+          }
+        : null
+    };
+  }
 }
 
 function checkSecretQueenPinInteraction(state, from, to) {

@@ -436,21 +436,6 @@ function getLaserPieceValue(type) {
   }
 }
 
-// Compute static material balance (mover minus enemy) on a board
-function computeBoardMaterialForColor(board, color) {
-  let diff = 0;
-  for (let r = 0; r < BOARD_SIZE; r++) {
-    for (let c = 0; c < BOARD_SIZE; c++) {
-      const code = board[r][c];
-      if (!code) continue;
-      const val = getLaserPieceValue(code[1]);
-      if (val >= 100) continue;
-      diff += code[0] === color ? val : -val;
-    }
-  }
-  return diff;
-}
-
 // Estimates the best immediate capture gain (in piece points) for `attackerColor` on `sq`
 function estimateStaticCaptureLossOnSquare(state, sq, victimColor) {
   const code = state.board[sq.r]?.[sq.c];

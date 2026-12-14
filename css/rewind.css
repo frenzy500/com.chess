@@ -302,6 +302,17 @@
   padding: 5px 8px;
 }
 
+/* Intermediate Desktop / Tablet-Landscape Breakpoint (901px–1119px) */
+@media (min-width: 901px) and (max-width: 1119px) {
+  body.rewind-mode {
+    --board-size: min(56vh, calc(100vw - 410px), 520px);
+  }
+
+  body.eval-bar-active.rewind-mode {
+    --board-size: min(56vh, calc(100vw - 446px), 510px);
+  }
+}
+
 /* Desktop Left Side-Tray Layout (>= 1120px) */
 @media (min-width: 1120px) {
   body.rewind-mode {

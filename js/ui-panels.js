@@ -198,9 +198,9 @@ function handleResignClick() {
 
   if (net.role === 'host') {
     if (typeof stopLaserEngineWork === 'function') stopLaserEngineWork();
+    if (typeof pauseClockPreserveElapsed === 'function') pauseClockPreserveElapsed();
     gameState.status = 'resigned';
     gameState.winner = net.myColor === 'w' ? 'b' : 'w';
-    clockState.running = false;
     net.drawOfferedBy = null;
     reconcileInteractionAfterTurnChange();
     playSound('gameEnd');
@@ -218,9 +218,9 @@ function handleOfferDrawClick() {
   if (net.role === 'host') {
     if (net.drawOfferedBy && net.drawOfferedBy !== net.myColor) {
       if (typeof stopLaserEngineWork === 'function') stopLaserEngineWork();
+      if (typeof pauseClockPreserveElapsed === 'function') pauseClockPreserveElapsed();
       gameState.status = 'draw_agreement';
       gameState.winner = null;
-      clockState.running = false;
       net.drawOfferedBy = null;
       reconcileInteractionAfterTurnChange();
       playSound('gameEnd');
@@ -242,9 +242,9 @@ function handleAcceptDraw() {
 
   if (net.role === 'host') {
     if (typeof stopLaserEngineWork === 'function') stopLaserEngineWork();
+    if (typeof pauseClockPreserveElapsed === 'function') pauseClockPreserveElapsed();
     gameState.status = 'draw_agreement';
     gameState.winner = null;
-    clockState.running = false;
     net.drawOfferedBy = null;
     reconcileInteractionAfterTurnChange();
     playSound('gameEnd');
@@ -269,7 +269,11 @@ function handleDeclineDraw() {
 }
 
 function handleRematchClick() {
-  if (net.mode !== 'online' || gameState.status === 'playing' || opponentDisconnected) return;
+  const isMatchOngoing =
+    gameState.status === 'playing' ||
+    gameState.status === 'secret_pick' ||
+    gameState.status === 'teleport_pick';
+  if (net.mode !== 'online' || isMatchOngoing || opponentDisconnected) return;
   if (net.myRematchWanted) return;
 
   net.myRematchWanted = true;
@@ -425,6 +429,7 @@ function goHome(force = false) {
   setGameFeedback('');
 
   if (dom.sidebar) {
+    dom.sidebar.scrollTop = 0;
     setMobileTab('play');
   }
   setDesktopTab('chat');

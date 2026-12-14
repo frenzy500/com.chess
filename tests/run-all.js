@@ -24,7 +24,8 @@ const TESTS = [
   'test_mobile_and_icons.js',
   'test_ui_improvements.js',
   'test_og_and_concurrent_joins.js',
-  'test_chat_and_mobile.js'
+  'test_chat_and_mobile.js',
+  'test_audit_regressions.js'
 ];
 
 function checkSyntaxAndAssets() {

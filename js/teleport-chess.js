@@ -61,10 +61,6 @@ function assignTeleportExitSquare(state, color, sq) {
   return true;
 }
 
-function sameCoordSq(a, b) {
-  return Boolean(a && b && a.r === b.r && a.c === b.c);
-}
-
 // Checks whether a teleport's Exit Square is open to land on or swap with a friendly non-pawn.
 // Rule 4: Enemy pieces block exit; friendly pawns cannot be swapped and block exit.
 function getTeleportExitAvailability(state, color) {

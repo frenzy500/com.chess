@@ -13,14 +13,6 @@ function rewindIdxToSq(idx) {
   return { r: (idx / BOARD_SIZE) | 0, c: idx % BOARD_SIZE };
 }
 
-function cloneRewindCell(cell) {
-  if (!cell || typeof cell !== 'object') return null;
-  return {
-    used: Boolean(cell.used),
-    hist: Array.isArray(cell.hist) ? cell.hist.slice() : []
-  };
-}
-
 function createInitialRewindGrid(board) {
   const grid = [];
   for (let r = 0; r < BOARD_SIZE; r++) {

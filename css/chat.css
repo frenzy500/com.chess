@@ -65,10 +65,10 @@
 
 /* Peer-to-Peer Chat Panel */
 .chat-section {
-  flex: 1 0 164px;
+  flex: 1 1 96px;
   display: flex;
   flex-direction: column;
-  min-height: 164px;
+  min-height: 96px;
   overflow: hidden;
   background: var(--bg-panel);
   position: relative;

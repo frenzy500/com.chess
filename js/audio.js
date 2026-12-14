@@ -153,6 +153,11 @@ function playSound(kind) {
       playToneNote(ctx, t + 0.015, 220, 0.09, 0.12, 'triangle');
       playToneNote(ctx, t + 0.09, 174.61, 0.08, 0.14, 'triangle');
       break;
+    case 'illegal':
+      playWoodTap(ctx, t, 102, 420, 0.22, 0.05);
+      playToneNote(ctx, t + 0.01, 185, 0.1, 0.09, 'sawtooth');
+      playToneNote(ctx, t + 0.085, 146.83, 0.1, 0.11, 'sawtooth');
+      break;
     case 'chat':
       playToneNote(ctx, t, 587.33, 0.08, 0.09, 'sine');
       playToneNote(ctx, t + 0.06, 783.99, 0.09, 0.13, 'triangle');

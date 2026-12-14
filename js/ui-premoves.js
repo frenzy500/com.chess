@@ -207,16 +207,8 @@ function clearDiceAutoPassTimer() {
   clearDiceAudioSettleTimer();
 }
 
-function clearPremoveAutoPassTimer() {
-  if (premoveAutoPassTimer) {
-    clearTimeout(premoveAutoPassTimer);
-    premoveAutoPassTimer = null;
-  }
-}
-
 function clearBoardTransientUI() {
   clearDiceAutoPassTimer();
-  clearPremoveAutoPassTimer();
   if (typeof stopLaserEngineWork === 'function') {
     stopLaserEngineWork();
   }
@@ -241,6 +233,7 @@ function clearBoardTransientUI() {
   resetResignConfirm();
   pendingSlideAnim = null;
   secretPickCol = null;
+  secretPickSq = null;
   teleportPickSq = null;
 }
 
@@ -760,9 +753,8 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
           preview.laser.phase = 'grading';
           preview.laser.lastEvent = null;
         }
-        if (clockState.timed) {
-          clockState.running = false;
-          clockState.lastSyncPerf = getNowPerf();
+        if (typeof pauseClockPreserveElapsed === 'function') {
+          pauseClockPreserveElapsed();
         }
       }
 
@@ -991,6 +983,7 @@ function applyPremoveStepToState(baseState, step, color) {
       turn: color,
       castling: baseState.castling,
       enPassant: null,
+      secretQueens: baseState.secretQueens || null,
       _schrodingerSourceState: baseState
     };
     matchedMove = generatePseudoMoves(soloState, step.from.r, step.from.c, false).find(
@@ -1047,6 +1040,57 @@ function applyPremoveStepToState(baseState, step, color) {
       : moverType;
   nextBoard[step.to.r][step.to.c] = color + finalType;
 
+  let nextSecretQueens = null;
+  if (baseState.secretQueens) {
+    const cloneSide = (s) =>
+      s
+        ? {
+            sq: s.sq ? { r: s.sq.r, c: s.sq.c } : null,
+            revealed: Boolean(s.revealed),
+            picked: Boolean(s.picked)
+          }
+        : null;
+    nextSecretQueens = {
+      w: cloneSide(baseState.secretQueens.w),
+      b: cloneSide(baseState.secretQueens.b)
+    };
+    const mySqMeta = nextSecretQueens[color];
+    if (mySqMeta && mySqMeta.sq && mySqMeta.sq.r === step.from.r && mySqMeta.sq.c === step.from.c) {
+      mySqMeta.sq = { r: step.to.r, c: step.to.c };
+      if (step.promotion) mySqMeta.revealed = true;
+    }
+    const oppColor = color === 'w' ? 'b' : 'w';
+    const oppSqMeta = nextSecretQueens[oppColor];
+    if (oppSqMeta && oppSqMeta.sq && oppSqMeta.sq.r === step.to.r && oppSqMeta.sq.c === step.to.c) {
+      oppSqMeta.sq = null;
+    }
+  }
+
+  let nextRewind = null;
+  if (baseState.variant === 'rewind' && baseState.rewind && typeof applyMoveToRewindGrid === 'function') {
+    const rwCell = baseState.rewind[step.from.r]?.[step.from.c];
+    const destIdx = typeof rewindSqToIdx === 'function' ? rewindSqToIdx(step.to.r, step.to.c) : -1;
+    const isRewindStep = Boolean(
+      !matchedMove &&
+        rwCell &&
+        !rwCell.used &&
+        Array.isArray(rwCell.hist) &&
+        rwCell.hist.includes(destIdx)
+    );
+    nextRewind = applyMoveToRewindGrid(baseState.rewind, baseState.board, {
+      from: step.from,
+      to: step.to,
+      captureSq: matchedMove?.isEnPassant ? matchedMove.captureSq : null,
+      rookMove: matchedMove?.rookMove || null,
+      isRewind: isRewindStep
+    });
+  }
+
+  const nextTeleporters =
+    baseState.teleporters && typeof cloneTeleportersMeta === 'function'
+      ? cloneTeleportersMeta(baseState.teleporters)
+      : null;
+
   const nextProj = {
     variant: baseState.variant || 'standard',
     board: nextBoard,
@@ -1055,6 +1099,9 @@ function applyPremoveStepToState(baseState, step, color) {
     enPassant: null,
     captured: nextCaptured,
     schrodinger: nextSchrodinger,
+    secretQueens: nextSecretQueens,
+    teleporters: nextTeleporters,
+    rewind: nextRewind,
     pockets: {
       w: (baseState.pockets?.w || []).slice(),
       b: (baseState.pockets?.b || []).slice()
@@ -1107,12 +1154,8 @@ function applyPremoveStepToState(baseState, step, color) {
   return nextProj;
 }
 
-function getProjectedPremoveState(
-  state = gameState,
-  queue = premoveQueue,
-  color = net.myColor
-) {
-  let cur = {
+function clonePremoveProjectionBase(state, color) {
+  return {
     variant: state.variant || 'standard',
     board: cloneBoard(state.board),
     turn: color,
@@ -1123,11 +1166,45 @@ function getProjectedPremoveState(
       b: (state.captured?.b || []).slice()
     },
     schrodinger: cloneSchrodingerMeta(state.schrodinger),
+    secretQueens: state.secretQueens
+      ? {
+          w: state.secretQueens.w
+            ? {
+                sq: state.secretQueens.w.sq ? { ...state.secretQueens.w.sq } : null,
+                revealed: Boolean(state.secretQueens.w.revealed),
+                picked: Boolean(state.secretQueens.w.picked)
+              }
+            : null,
+          b: state.secretQueens.b
+            ? {
+                sq: state.secretQueens.b.sq ? { ...state.secretQueens.b.sq } : null,
+                revealed: Boolean(state.secretQueens.b.revealed),
+                picked: Boolean(state.secretQueens.b.picked)
+              }
+            : null
+        }
+      : null,
+    teleporters:
+      state.teleporters && typeof cloneTeleportersMeta === 'function'
+        ? cloneTeleportersMeta(state.teleporters)
+        : null,
+    rewind:
+      state.rewind && typeof cloneRewindGrid === 'function'
+        ? cloneRewindGrid(state.rewind)
+        : null,
     pockets: {
       w: (state.pockets?.w || []).slice(),
       b: (state.pockets?.b || []).slice()
     }
   };
+}
+
+function getProjectedPremoveState(
+  state = gameState,
+  queue = premoveQueue,
+  color = net.myColor
+) {
+  let cur = clonePremoveProjectionBase(state, color);
   for (const step of queue) {
     const next = applyPremoveStepToState(cur, step, color);
     if (!next) break;
@@ -1138,22 +1215,7 @@ function getProjectedPremoveState(
 
 function sanitizePremoveQueue() {
   if (premoveQueue.length === 0) return;
-  let cur = {
-    variant: gameState.variant || 'standard',
-    board: cloneBoard(gameState.board),
-    turn: net.myColor,
-    castling: { ...gameState.castling },
-    enPassant: gameState.enPassant ? { ...gameState.enPassant } : null,
-    captured: {
-      w: (gameState.captured?.w || []).slice(),
-      b: (gameState.captured?.b || []).slice()
-    },
-    schrodinger: cloneSchrodingerMeta(gameState.schrodinger),
-    pockets: {
-      w: (gameState.pockets?.w || []).slice(),
-      b: (gameState.pockets?.b || []).slice()
-    }
-  };
+  let cur = clonePremoveProjectionBase(gameState, net.myColor);
   const valid = [];
   for (const step of premoveQueue) {
     const next = applyPremoveStepToState(cur, step, net.myColor);
@@ -1230,7 +1292,6 @@ function executePremovePassTurn() {
   if (opponentDisconnected) return;
   if (getAllLegalMoves(gameState, gameState.turn).length > 0) return;
 
-  clearPremoveAutoPassTimer();
   clearSelection();
   clearAnnotations();
   viewPly = gameState.moveHistory.length;

@@ -503,15 +503,22 @@ function serializeStateForPeer(state, peerColor) {
     const auth = serializeAuthoritativeState(state, state.status === 'playing' ? 3 : 0);
     if (vDef.secretQueen && auth.secretQueens && (state.status === 'playing' || state.status === 'secret_pick')) {
       const oppColor = peerColor === 'w' ? 'b' : 'w';
-      if (auth.secretQueens[oppColor] && !auth.secretQueens[oppColor].revealed) {
-        auth.secretQueens = {
-          ...auth.secretQueens,
+      const maskSq = (sqObj) => {
+        if (!sqObj || !sqObj[oppColor] || sqObj[oppColor].revealed) return sqObj;
+        return {
+          ...sqObj,
           [oppColor]: {
             sq: null,
             revealed: false,
-            picked: Boolean(auth.secretQueens[oppColor].picked)
+            picked: Boolean(sqObj[oppColor].picked)
           }
         };
+      };
+      auth.secretQueens = maskSq(auth.secretQueens);
+      if (Array.isArray(auth.historyFrames)) {
+        auth.historyFrames = auth.historyFrames.map((f) =>
+          f.secretQueens ? { ...f, secretQueens: maskSq(f.secretQueens) } : f
+        );
       }
     }
     // Network-level Teleport Chess anti-cheat: strip opponent's unactivated secret Exit Square over the wire!
@@ -724,6 +731,23 @@ function validateAndHydrateState(raw) {
     'blocked'
   ];
 
+  const cleanSecretQueensObj = (sqObj) => {
+    if (!sqObj || typeof sqObj !== 'object') return null;
+    const cleanSide = (s) => {
+      if (!s || typeof s !== 'object') return { sq: null, revealed: false, picked: false };
+      const sq = isValidCoordObj(s.sq) ? { r: s.sq.r, c: s.sq.c } : null;
+      return {
+        sq,
+        revealed: Boolean(s.revealed),
+        picked: Boolean(s.picked)
+      };
+    };
+    return {
+      w: cleanSide(sqObj.w),
+      b: cleanSide(sqObj.b)
+    };
+  };
+
   const cleanFrames = [];
   if (Array.isArray(raw.historyFrames)) {
     for (const f of raw.historyFrames.slice(0, 601)) {
@@ -752,6 +776,7 @@ function validateAndHydrateState(raw) {
           w: cleanPocketSide(f.pockets?.w),
           b: cleanPocketSide(f.pockets?.b)
         },
+        secretQueens: cleanVariant === 'secret' ? cleanSecretQueensObj(f.secretQueens) : null,
         dice: cleanVariant === 'dice' ? cleanDiceObj(f.dice) : null,
         schrodinger: cleanVariant === 'schrodinger' ? cleanSchrodingerObj(f.schrodinger) : null,
         laser: cleanVariant === 'laser' ? cloneLaserMeta(f.laser) || createInitialLaserMeta() : null,
@@ -867,22 +892,8 @@ function validateAndHydrateState(raw) {
     }
   }
 
-  let cleanSecretQueens = null;
-  if (cleanVariant === 'secret' && raw.secretQueens && typeof raw.secretQueens === 'object') {
-    const cleanSide = (s) => {
-      if (!s || typeof s !== 'object') return { sq: null, revealed: false, picked: false };
-      const sq = isValidCoordObj(s.sq) ? { r: s.sq.r, c: s.sq.c } : null;
-      return {
-        sq,
-        revealed: Boolean(s.revealed),
-        picked: Boolean(s.picked)
-      };
-    };
-    cleanSecretQueens = {
-      w: cleanSide(raw.secretQueens.w),
-      b: cleanSide(raw.secretQueens.b)
-    };
-  }
+  const cleanSecretQueens =
+    cleanVariant === 'secret' ? cleanSecretQueensObj(raw.secretQueens) : null;
 
   const hydrated = {
     variant: cleanVariant,

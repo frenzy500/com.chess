@@ -1,7 +1,7 @@
 /* Unified Bot Match Controller: Tier-1 Stockfish WASM (UCI) + Tier-2 Variant Worker */
 'use strict';
 
-const BOT_ASSET_QUERY = '?v=20261214f';
+const BOT_ASSET_QUERY = '?v=20261214g';
 
 function isBotModeActive() {
   return net.mode === 'bot' && Boolean(botRuntime.active);
@@ -563,7 +563,7 @@ function scheduleBotActionIfNeeded() {
     if (kCaps.length > 0) {
       const reqId = ++botRuntime.reqId;
       botRuntime.thinking = true;
-      commitBotMove(reqId, kCaps[0], getNowMs(), { depth: 1 });
+      commitBotResolvedMove(reqId, kCaps[0], { depth: 1, startedAt: getNowMs() });
       return;
     }
   }

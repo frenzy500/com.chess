@@ -1,7 +1,7 @@
 /* Unified Auto-Variant Game Analysis, Full Game Review & Secret "lol" Live Arrows */
 'use strict';
 
-const ANALYSIS_ASSET_QUERY = '?v=20261214f';
+const ANALYSIS_ASSET_QUERY = '?v=20261214g';
 
 const analysisState = {
   enabled: false,          // Explicit Analysis Mode (Eval Bar + Top 3 Lines + Best Arrows + Game Review)
@@ -1455,9 +1455,6 @@ function renderAnalysisUI() {
   }
   if (dom.openAnalysisBtn) {
     dom.openAnalysisBtn.classList.toggle('active', analysisState.enabled);
-  }
-  if (dom.mobAnalysisBtn) {
-    dom.mobAnalysisBtn.classList.toggle('active', analysisState.enabled);
   }
   if (!dom.analysisPanel) return;
 

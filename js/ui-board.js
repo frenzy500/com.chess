@@ -247,23 +247,33 @@ function renderBoard() {
         }
       }
 
-      if (viewingLive && gameState.status === 'secret_pick') {
-        let pickColor = null;
-        if (net.mode === 'online' || net.mode === 'bot') {
-          pickColor = net.myColor;
-        } else {
-          pickColor = !gameState.secretQueens?.w?.picked ? 'w' : 'b';
-        }
-        const pickRow = pickColor === 'w' ? 6 : 1;
-        if (r === pickRow && displayBoard[r][c] === pickColor + 'p') {
-          sqEl.classList.add('secret-pickable');
-          if (secretPickCol === c) {
-            sqEl.classList.add('secret-pick-selected');
+      const isInteractivePickMode =
+        net.mode === 'local' || net.mode === 'online' || net.mode === 'bot';
+
+      if (viewingLive && isInteractivePickMode && gameState.status === 'secret_pick') {
+        const myAlreadyPicked =
+          (net.mode === 'online' || net.mode === 'bot') &&
+          Boolean(gameState.secretQueens?.[net.myColor]?.picked);
+        if (!myAlreadyPicked) {
+          let pickColor = null;
+          if (net.mode === 'online' || net.mode === 'bot') {
+            pickColor = net.myColor;
+          } else {
+            pickColor = !gameState.secretQueens?.w?.picked ? 'w' : 'b';
+          }
+          if (displayBoard[r][c] === pickColor + 'p') {
+            sqEl.classList.add('secret-pickable');
+            const isSelectedPick = secretPickSq
+              ? secretPickSq.r === r && secretPickSq.c === c
+              : secretPickCol === c;
+            if (isSelectedPick) {
+              sqEl.classList.add('secret-pick-selected');
+            }
           }
         }
       }
 
-      if (viewingLive && gameState.status === 'teleport_pick') {
+      if (viewingLive && isInteractivePickMode && gameState.status === 'teleport_pick') {
         const myAlreadyPicked =
           (net.mode === 'online' || net.mode === 'bot') &&
           Boolean(gameState.teleporters?.[net.myColor]?.picked);
@@ -976,10 +986,14 @@ function renderStatusAndControls() {
     dom.mobileDrawBanner.classList.toggle('hidden', !incomingDraw);
   }
 
+  const isInteractivePickBarMode =
+    net.mode === 'local' || net.mode === 'online' || net.mode === 'bot';
+
   if (dom.secretPickBar) {
-    const inPick = gameState.status === 'secret_pick';
+    const inPick = isInteractivePickBarMode && gameState.status === 'secret_pick';
     dom.secretPickBar.classList.toggle('hidden', !inPick);
     if (inPick) {
+      const noPickSelected = secretPickSq === null && secretPickCol === null;
       if (net.mode === 'online' || net.mode === 'bot') {
         const mySQ = gameState.secretQueens?.[net.myColor];
         if (mySQ && mySQ.picked) {
@@ -988,7 +1002,7 @@ function renderStatusAndControls() {
           dom.secretRandomBtn.disabled = true;
         } else {
           dom.secretPickText.textContent = 'Choose your Secret Queen: tap any pawn';
-          dom.secretConfirmBtn.disabled = secretPickCol === null;
+          dom.secretConfirmBtn.disabled = noPickSelected;
           dom.secretRandomBtn.disabled = false;
         }
       } else {
@@ -998,14 +1012,14 @@ function renderStatusAndControls() {
         } else {
           dom.secretPickText.textContent = 'Black: tap a pawn to choose your Secret Queen';
         }
-        dom.secretConfirmBtn.disabled = secretPickCol === null;
+        dom.secretConfirmBtn.disabled = noPickSelected;
         dom.secretRandomBtn.disabled = false;
       }
     }
   }
 
   if (dom.teleportPickBar) {
-    const inTpPick = gameState.status === 'teleport_pick';
+    const inTpPick = isInteractivePickBarMode && gameState.status === 'teleport_pick';
     dom.teleportPickBar.classList.toggle('hidden', !inTpPick);
     if (inTpPick) {
       const selLabel = teleportPickSq
@@ -1112,7 +1126,12 @@ function renderStatusAndControls() {
       }
     }
 
-    if (opponentDisconnected || isPlaying) {
+    const isMatchOngoing =
+      gameState.status === 'playing' ||
+      gameState.status === 'secret_pick' ||
+      gameState.status === 'teleport_pick';
+
+    if (opponentDisconnected || isMatchOngoing) {
       dom.rematchBtn.disabled = true;
       dom.rematchBtn.textContent = 'Rematch';
       if (dom.mobRematchBtn) {

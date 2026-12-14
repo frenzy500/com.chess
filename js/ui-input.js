@@ -215,15 +215,23 @@ function handleBoardPointerDown(e) {
   // If viewing historical move, only allow inspecting board (click >| to play)
   if (!isViewingLive()) return;
 
+  const isInteractivePickMode =
+    net.mode === 'local' || net.mode === 'online' || net.mode === 'bot';
+
   if (gameState.status === 'secret_pick') {
+    if (!isInteractivePickMode) return;
+    const myAlreadyPicked =
+      (net.mode === 'online' || net.mode === 'bot') &&
+      Boolean(gameState.secretQueens?.[net.myColor]?.picked);
+    if (myAlreadyPicked) return;
     let pickColor = null;
     if (net.mode === 'online' || net.mode === 'bot') {
       pickColor = net.myColor;
     } else {
       pickColor = !gameState.secretQueens?.w?.picked ? 'w' : 'b';
     }
-    const pickRow = pickColor === 'w' ? 6 : 1;
-    if (sq.r === pickRow && gameState.board[sq.r][sq.c] === pickColor + 'p') {
+    if (gameState.board[sq.r]?.[sq.c] === pickColor + 'p') {
+      secretPickSq = { r: sq.r, c: sq.c };
       secretPickCol = sq.c;
       if (dom.secretConfirmBtn) dom.secretConfirmBtn.disabled = false;
       renderBoard();
@@ -232,6 +240,7 @@ function handleBoardPointerDown(e) {
   }
 
   if (gameState.status === 'teleport_pick') {
+    if (!isInteractivePickMode) return;
     const alreadyPicked =
       (net.mode === 'online' || net.mode === 'bot') &&
       Boolean(gameState.teleporters?.[net.myColor]?.picked);
