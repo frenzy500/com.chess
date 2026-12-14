@@ -1,0 +1,498 @@
+/* Teleport Chess Portals, Setup Pick Bar, Move-vs-Teleport Popover & Left-Tray HUD */
+
+/* On-board Portal Rings, Curved Directional Links & Warp Bursts */
+.teleport-vfx-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 8;
+  overflow: hidden;
+}
+
+.teleport-arc-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.teleport-sq-overlay {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  pointer-events: none;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.teleport-portal-ring {
+  position: absolute;
+  inset: 6%;
+  border-radius: 50%;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.teleport-portal-ring.is-inner {
+  inset: 16%;
+}
+
+.teleport-portal-ring.side-w.kind-entrance {
+  border: 3px solid #38bdf8;
+  box-shadow: inset 0 0 10px rgba(56, 189, 248, 0.35), 0 0 8px rgba(56, 189, 248, 0.55);
+}
+
+.teleport-portal-ring.side-w.kind-exit {
+  border: 3px double #38bdf8;
+  box-shadow: inset 0 0 12px rgba(56, 189, 248, 0.45), 0 0 10px rgba(56, 189, 248, 0.65);
+  animation: teleportPortalPulseW 1.8s ease-in-out infinite alternate;
+}
+
+.teleport-portal-ring.side-w.kind-secret_exit {
+  border: 2.5px dashed rgba(56, 189, 248, 0.9);
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.16) 0%, transparent 72%);
+}
+
+.teleport-portal-ring.side-b.kind-entrance {
+  border: 3px solid #c084fc;
+  box-shadow: inset 0 0 10px rgba(192, 132, 252, 0.35), 0 0 8px rgba(192, 132, 252, 0.55);
+}
+
+.teleport-portal-ring.side-b.kind-exit {
+  border: 3px double #c084fc;
+  box-shadow: inset 0 0 12px rgba(192, 132, 252, 0.45), 0 0 10px rgba(192, 132, 252, 0.65);
+  animation: teleportPortalPulseB 1.8s ease-in-out infinite alternate;
+}
+
+.teleport-portal-ring.side-b.kind-secret_exit {
+  border: 2.5px dashed rgba(192, 132, 252, 0.92);
+  background: radial-gradient(circle, rgba(192, 132, 252, 0.16) 0%, transparent 72%);
+}
+
+.teleport-portal-ring.is-blocked {
+  opacity: 0.42;
+  animation: none;
+  border-style: dotted;
+}
+
+@keyframes teleportPortalPulseW {
+  from {
+    box-shadow: inset 0 0 8px rgba(56, 189, 248, 0.32), 0 0 6px rgba(56, 189, 248, 0.45);
+  }
+  to {
+    box-shadow: inset 0 0 16px rgba(56, 189, 248, 0.58), 0 0 13px rgba(56, 189, 248, 0.8);
+  }
+}
+
+@keyframes teleportPortalPulseB {
+  from {
+    box-shadow: inset 0 0 8px rgba(192, 132, 252, 0.32), 0 0 6px rgba(192, 132, 252, 0.45);
+  }
+  to {
+    box-shadow: inset 0 0 16px rgba(192, 132, 252, 0.58), 0 0 13px rgba(192, 132, 252, 0.8);
+  }
+}
+
+.teleport-tag-row {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: flex;
+  gap: 2px;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.teleport-portal-tag {
+  font-size: 7.5px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  padding: 2px 3.5px;
+  border-radius: 3px;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+
+.teleport-portal-tag.side-w {
+  background: rgba(14, 48, 72, 0.94);
+  border: 1px solid #38bdf8;
+  color: #e0f5ff;
+}
+
+.teleport-portal-tag.side-b {
+  background: rgba(48, 22, 74, 0.94);
+  border: 1px solid #c084fc;
+  color: #f4e6ff;
+}
+
+.teleport-portal-tag.is-blocked {
+  opacity: 0.65;
+  text-decoration: line-through;
+}
+
+/* Warp Burst Flash Animation on Teleport Execution */
+.teleport-warp-burst {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 4;
+  animation: teleportWarpFlash 440ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.teleport-warp-burst.side-w {
+  border: 3px solid #7dd3fc;
+  background: radial-gradient(circle, rgba(224, 247, 255, 0.85) 0%, rgba(56, 189, 248, 0.45) 45%, transparent 72%);
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.85);
+}
+
+.teleport-warp-burst.side-b {
+  border: 3px solid #d8b4fe;
+  background: radial-gradient(circle, rgba(247, 232, 255, 0.85) 0%, rgba(192, 132, 252, 0.45) 45%, transparent 72%);
+  box-shadow: 0 0 18px rgba(192, 132, 252, 0.85);
+}
+
+@keyframes teleportWarpFlash {
+  0% {
+    transform: scale(0.35);
+    opacity: 1;
+  }
+  65% {
+    transform: scale(1.24);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+
+/* Setup Phase Square Picking (Any 1 of 64 Squares) */
+.square.teleport-pickable {
+  cursor: pointer;
+}
+
+.square.teleport-pickable:hover {
+  box-shadow: inset 0 0 0 3px rgba(147, 168, 255, 0.72);
+}
+
+.square.teleport-pick-selected {
+  box-shadow: inset 0 0 0 4px #60a5fa, inset 0 0 16px rgba(96, 165, 250, 0.55);
+}
+
+/* Legal Teleport Destination Target Ring */
+.legal-ring.teleport-ring {
+  border-color: rgba(56, 189, 248, 0.92);
+  box-shadow: 0 0 0 2px rgba(14, 42, 68, 0.65), inset 0 0 8px rgba(56, 189, 248, 0.42);
+}
+
+.legal-ring.teleport-swap-ring {
+  border-style: dashed;
+  border-color: rgba(192, 132, 252, 0.95);
+  box-shadow: 0 0 0 2px rgba(42, 16, 66, 0.65), inset 0 0 8px rgba(192, 132, 252, 0.45);
+}
+
+/* Setup Pick Bar (Matches Secret Queen Setup Bar) */
+.teleport-pick-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--var-teleport-bg);
+  border: 1px solid var(--var-teleport-border);
+  border-radius: 6px;
+  color: #e6ecff;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.teleport-pick-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.teleport-pick-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Move-vs-Teleport Ambiguity Choice Popover */
+.teleport-choice-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 32;
+  background: rgba(14, 14, 18, 0.44);
+}
+
+.teleport-choice-menu {
+  position: absolute;
+  width: 210px;
+  background: #22232c;
+  border: 1px solid var(--var-teleport-border);
+  border-radius: 8px;
+  padding: 8px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.62);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.teleport-choice-title {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--var-teleport-fg);
+  padding: 0 2px;
+}
+
+.teleport-choice-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-panel-inset);
+  color: var(--text-main);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.teleport-choice-btn:hover {
+  background: #2f3140;
+  border-color: #6b72b5;
+}
+
+.teleport-choice-btn.is-teleport {
+  background: #1d2842;
+  border-color: #4674b8;
+}
+
+.teleport-choice-btn.is-teleport:hover {
+  background: #243456;
+  border-color: #38bdf8;
+}
+
+.teleport-choice-main {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.teleport-choice-sub {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+/* Teleport Chess Live HUD (Left Side Tray on Desktop >= 1120px, Compact Strip Below) */
+.teleport-hud {
+  background: var(--bg-panel);
+  border: 1px solid var(--var-teleport-border);
+  border-radius: 7px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.teleport-hud-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.teleport-hud-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--var-teleport-fg);
+  font-size: 11.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.teleport-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.teleport-side-card {
+  background: var(--bg-panel-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.teleport-side-card.is-turn {
+  border-color: var(--var-teleport-border);
+  background: #232433;
+}
+
+.teleport-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+
+.teleport-side-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-main);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.teleport-side-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.teleport-side-dot.side-w {
+  background: #38bdf8;
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.7);
+}
+
+.teleport-side-dot.side-b {
+  background: #c084fc;
+  box-shadow: 0 0 6px rgba(192, 132, 252, 0.7);
+}
+
+.teleport-status-pill {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #2a2926;
+  border: 1px solid #44423d;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.teleport-status-pill.is-picking {
+  background: #2a2840;
+  border-color: #5a5ea8;
+  color: #c2cbff;
+}
+
+.teleport-status-pill.is-hidden {
+  background: #252635;
+  border-color: #4b5088;
+  color: #a9b8ff;
+}
+
+.teleport-status-pill.is-ready {
+  background: #173342;
+  border-color: #2f89b8;
+  color: #a4e4ff;
+}
+
+.teleport-status-pill.is-blocked {
+  background: #3d281a;
+  border-color: #9e6231;
+  color: #ffd3a8;
+}
+
+.teleport-side-detail {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+
+.teleport-event-banner {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #cfd7f6;
+  background: var(--bg-panel-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  padding: 5px 8px;
+}
+
+/* Desktop Left Side-Tray Layout (>= 1120px) */
+@media (min-width: 1120px) {
+  body.teleport-mode {
+    --board-size: min(75vh, calc(100vw - 635px), 640px);
+  }
+
+  body.eval-bar-active.teleport-mode {
+    --board-size: min(75vh, calc(100vw - 675px), 630px);
+  }
+
+  body.teleport-mode .board-column {
+    width: auto;
+    min-width: var(--board-size);
+  }
+
+  body.teleport-mode .player-bar,
+  body.teleport-mode .secret-pick-bar,
+  body.teleport-mode .teleport-pick-bar,
+  body.teleport-mode .premove-action-bar {
+    width: var(--board-size);
+    margin-left: auto;
+    margin-right: 0;
+  }
+
+  body.teleport-mode .board-stage {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    width: auto;
+  }
+
+  body.teleport-mode .teleport-hud {
+    order: -1;
+    width: 214px;
+    margin: 0;
+    padding: 10px;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  body.teleport-mode .teleport-sides {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+}
+
+@media (max-width: 600px) {
+  .teleport-pick-bar {
+    flex-wrap: wrap;
+    padding: 7px 9px;
+    gap: 7px;
+  }
+
+  .teleport-choice-menu {
+    width: 186px;
+  }
+}

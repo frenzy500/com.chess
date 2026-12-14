@@ -87,6 +87,7 @@
 
   body.eval-bar-active .player-bar,
   body.eval-bar-active .secret-pick-bar,
+  body.eval-bar-active .teleport-pick-bar,
   body.eval-bar-active .premove-action-bar {
     width: var(--board-size);
     margin-left: auto;

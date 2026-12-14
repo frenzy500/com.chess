@@ -119,6 +119,16 @@ const VARIANT_DEFS = {
     fogOfWar: false,
     royalCaptureWins: false,
     laserChess: true
+  },
+  teleport: {
+    name: 'Teleport Chess',
+    shortName: 'Teleport',
+    description: 'Secretly pick an Exit Square before Move 1. Your first non-pawn teleport locks a permanent 1-way portal (Entrance -> Exit), with friendly non-pawn swaps and pass-through warps!',
+    allowSelfCapture: false,
+    allowDrops: false,
+    fogOfWar: false,
+    royalCaptureWins: false,
+    teleportChess: true
   }
 };
 

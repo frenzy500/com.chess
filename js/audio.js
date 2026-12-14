@@ -312,6 +312,38 @@ function playSound(kind) {
       noise.start(t);
       break;
     }
+    case 'teleport': {
+      // Crisp spatial warp sweep + shimmering harmonic portal chime
+      const warp = ctx.createOscillator();
+      warp.type = 'sine';
+      warp.frequency.setValueAtTime(240, t);
+      warp.frequency.exponentialRampToValueAtTime(980, t + 0.14);
+      warp.frequency.exponentialRampToValueAtTime(660, t + 0.25);
+      const warpGain = ctx.createGain();
+      warpGain.gain.setValueAtTime(0.001, t);
+      warpGain.gain.linearRampToValueAtTime(0.18, t + 0.025);
+      warpGain.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+      warp.connect(warpGain);
+      warpGain.connect(ctx.destination);
+      warp.start(t);
+      warp.stop(t + 0.28);
+
+      const shimmer = ctx.createOscillator();
+      shimmer.type = 'triangle';
+      shimmer.frequency.setValueAtTime(1180, t + 0.03);
+      shimmer.frequency.exponentialRampToValueAtTime(1760, t + 0.19);
+      const shimGain = ctx.createGain();
+      shimGain.gain.setValueAtTime(0.001, t + 0.03);
+      shimGain.gain.linearRampToValueAtTime(0.1, t + 0.055);
+      shimGain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      shimmer.connect(shimGain);
+      shimGain.connect(ctx.destination);
+      shimmer.start(t + 0.03);
+      shimmer.stop(t + 0.26);
+
+      playWoodTap(ctx, t + 0.06, 130, 920, 0.16, 0.055);
+      break;
+    }
     default:
       break;
   }
@@ -326,6 +358,10 @@ function playMoveFeedbackSound(prevState, nextState, isMyMove) {
   const meta = lastFrame?.meta;
   if (meta?.isPass) {
     playSound('turnPass');
+    return;
+  }
+  if (meta?.isTeleport) {
+    playSound('teleport');
     return;
   }
 

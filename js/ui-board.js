@@ -91,11 +91,23 @@ function renderBoard() {
         ? getDisplayedLegalMovesForSquare(gameState, selectedSq.r, selectedSq.c)
         : selectedLegalMoves;
     for (const m of visibleLegalMoves) {
-      legalMap.set(`${m.to.r},${m.to.c}`, {
-        isCapture: Boolean(m.captureSq),
-        isSpeculative: Boolean(m.isSpeculative),
-        isSpeculativeRecapture: Boolean(m.isSpeculativeRecapture)
-      });
+      const k = `${m.to.r},${m.to.c}`;
+      const prev = legalMap.get(k);
+      if (prev) {
+        prev.isCapture = prev.isCapture || Boolean(m.captureSq);
+        prev.isTeleport = prev.isTeleport || Boolean(m.isTeleport);
+        prev.isTeleportSwap = prev.isTeleportSwap || Boolean(m.isTeleportSwap);
+        prev.hasNormal = prev.hasNormal || !m.isTeleport;
+      } else {
+        legalMap.set(k, {
+          isCapture: Boolean(m.captureSq),
+          isSpeculative: Boolean(m.isSpeculative),
+          isSpeculativeRecapture: Boolean(m.isSpeculativeRecapture),
+          isTeleport: Boolean(m.isTeleport),
+          isTeleportSwap: Boolean(m.isTeleportSwap),
+          hasNormal: !m.isTeleport
+        });
+      }
     }
   }
 
@@ -249,6 +261,18 @@ function renderBoard() {
         }
       }
 
+      if (viewingLive && gameState.status === 'teleport_pick') {
+        const myAlreadyPicked =
+          (net.mode === 'online' || net.mode === 'bot') &&
+          Boolean(gameState.teleporters?.[net.myColor]?.picked);
+        if (!myAlreadyPicked) {
+          sqEl.classList.add('teleport-pickable');
+          if (teleportPickSq && teleportPickSq.r === r && teleportPickSq.c === c) {
+            sqEl.classList.add('teleport-pick-selected');
+          }
+        }
+      }
+
       if (
         viewingLive &&
         drag.active &&
@@ -331,7 +355,11 @@ function renderBoard() {
         sqEl.classList.add('legal-dest');
         const info = legalMap.get(key);
         const indicator = document.createElement('span');
-        if (info.isSpeculativeRecapture) {
+        if (info.isTeleport) {
+          indicator.className = info.isTeleportSwap
+            ? 'legal-ring teleport-ring teleport-swap-ring'
+            : 'legal-ring teleport-ring';
+        } else if (info.isSpeculativeRecapture) {
           indicator.className = 'legal-ring speculative-ring';
         } else if (info.isSpeculative) {
           indicator.className = 'legal-dot speculative-dot';
@@ -776,6 +804,8 @@ function renderStatusAndControls() {
     dom.statusBanner.classList.add('game-over');
   } else if (gameState.status === 'secret_pick') {
     statusText = 'Secret Queen Setup: choose your hidden Queen pawn!';
+  } else if (gameState.status === 'teleport_pick') {
+    statusText = 'Teleport Chess Setup: pick your secret Exit Square!';
   } else if (gameState.status === 'playing') {
     const sideLabel = gameState.turn === 'w' ? 'White' : 'Black';
     const laserPhase = vDef.laserChess ? gameState.laser?.phase || 'idle' : 'idle';
@@ -963,6 +993,40 @@ function renderStatusAndControls() {
         }
         dom.secretConfirmBtn.disabled = secretPickCol === null;
         dom.secretRandomBtn.disabled = false;
+      }
+    }
+  }
+
+  if (dom.teleportPickBar) {
+    const inTpPick = gameState.status === 'teleport_pick';
+    dom.teleportPickBar.classList.toggle('hidden', !inTpPick);
+    if (inTpPick) {
+      const selLabel = teleportPickSq
+        ? ` (${coordToAlgebraic(teleportPickSq.r, teleportPickSq.c)})`
+        : '';
+      if (net.mode === 'online' || net.mode === 'bot') {
+        const myTp = gameState.teleporters?.[net.myColor];
+        if (myTp && myTp.picked) {
+          const exAlg = myTp.exitSq ? coordToAlgebraic(myTp.exitSq.r, myTp.exitSq.c) : '';
+          dom.teleportPickText.textContent = exAlg
+            ? `Secret Exit (${exAlg}) locked! Waiting for opponent...`
+            : 'Secret Exit locked! Waiting for opponent...';
+          dom.teleportConfirmBtn.disabled = true;
+          dom.teleportRandomBtn.disabled = true;
+        } else {
+          dom.teleportPickText.textContent = `Pick your secret Exit Square: tap any square${selLabel}`;
+          dom.teleportConfirmBtn.disabled = teleportPickSq === null;
+          dom.teleportRandomBtn.disabled = false;
+        }
+      } else {
+        const whitePicked = Boolean(gameState.teleporters?.w?.picked);
+        if (!whitePicked) {
+          dom.teleportPickText.textContent = `White: tap any square for your secret Exit${selLabel}`;
+        } else {
+          dom.teleportPickText.textContent = `Black: tap any square for your secret Exit${selLabel}`;
+        }
+        dom.teleportConfirmBtn.disabled = teleportPickSq === null;
+        dom.teleportRandomBtn.disabled = false;
       }
     }
   }
@@ -1302,6 +1366,7 @@ function renderAll() {
   renderDiceBar();
   if (typeof renderSchrodingerBar === 'function') renderSchrodingerBar();
   if (typeof renderLaserHud === 'function') renderLaserHud();
+  if (typeof renderTeleportHud === 'function') renderTeleportHud();
   renderPremoveChessUI();
   renderPlayerBars();
   renderStatusAndControls();
@@ -1343,6 +1408,8 @@ function stepHistoryTo(targetPly) {
       playSound('fizzle');
     } else if (frame?.meta?.isPass) {
       playSound('turnPass');
+    } else if (frame?.meta?.isTeleport) {
+      playSound('teleport');
     } else if (frame?.meta?.laserGrade?.lasered) {
       if (typeof coachLaserVisual !== 'undefined') {
         coachLaserVisual.replayFlashPly = clamped;
@@ -1372,6 +1439,8 @@ function stepHistoryTo(targetPly) {
       playSound('fizzle');
     } else if (undoneFrame?.meta?.isPass) {
       playSound('turnPass');
+    } else if (undoneFrame?.meta?.isTeleport) {
+      playSound('teleport');
     } else {
       queueSlideAnimationFromFrame(undoneFrame, true);
       playSound('moveSelf');
@@ -1413,6 +1482,22 @@ function buildPGNString() {
   const headers = [];
   if (gameState.variant && gameState.variant !== 'standard') {
     headers.push(`[Variant "${vDef.name}"]`);
+  }
+  if (
+    gameState.variant === 'teleport' &&
+    gameState.teleporters &&
+    (gameState.status !== 'playing' || net.mode === 'local')
+  ) {
+    if (gameState.teleporters.w?.exitSq) {
+      headers.push(
+        `[WhiteExit "${coordToAlgebraic(gameState.teleporters.w.exitSq.r, gameState.teleporters.w.exitSq.c)}"]`
+      );
+    }
+    if (gameState.teleporters.b?.exitSq) {
+      headers.push(
+        `[BlackExit "${coordToAlgebraic(gameState.teleporters.b.exitSq.r, gameState.teleporters.b.exitSq.c)}"]`
+      );
+    }
   }
   headers.push(
     `[White "${whiteName.replace(/"/g, '')}"]`,

@@ -78,6 +78,12 @@
   color: var(--var-laser-fg);
 }
 
+.variant-icon-badge[data-variant="teleport"] {
+  background: var(--var-teleport-bg);
+  border-color: var(--var-teleport-border);
+  color: var(--var-teleport-fg);
+}
+
 .variant-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -238,6 +244,11 @@
 .variant-btn.active[data-variant="laser"] {
   background: #331a24;
   border-color: var(--var-laser-fg);
+}
+
+.variant-btn.active[data-variant="teleport"] {
+  background: #1f223d;
+  border-color: var(--var-teleport-fg);
 }
 
 .variant-btn.active .variant-card-title {
@@ -797,6 +808,12 @@
   border-color: var(--var-laser-border);
 }
 
+.variant-tag[data-variant="teleport"] {
+  color: var(--var-teleport-fg);
+  background: var(--var-teleport-bg);
+  border-color: var(--var-teleport-border);
+}
+
 .game-feedback {
   margin: 9px 0 0;
   font-size: 12px;
@@ -1098,6 +1115,10 @@
   color: var(--var-laser-fg);
 }
 
+.local-variant-btn[data-variant="teleport"] .variant-mini-glyph {
+  color: var(--var-teleport-fg);
+}
+
 .local-variant-btn:hover {
   color: var(--text-main);
   border-color: #57544e;
@@ -1147,6 +1168,11 @@
 .local-variant-btn.active[data-variant="laser"] {
   background: #331a24;
   border-color: var(--var-laser-fg);
+}
+
+.local-variant-btn.active[data-variant="teleport"] {
+  background: #1f223d;
+  border-color: var(--var-teleport-fg);
 }
 
 /* Play vs Bot Controls & Elo Selector */

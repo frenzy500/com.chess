@@ -13,6 +13,7 @@ function normalizeImportedVariantName(raw) {
   if (s.includes('schr')) return 'schrodinger';
   if (s.includes('premove')) return 'premove';
   if (s.includes('laser')) return 'laser';
+  if (s.includes('teleport')) return 'teleport';
   return null;
 }
 
@@ -224,6 +225,21 @@ function resolveSanOrUciToken(state, rawToken) {
     return legal.find((m) => m.isDrop && m.dropType === dt && m.to.r === tr && m.to.c === tc) || null;
   }
 
+  // 3b. Teleport Chess SAN (e.g. Qd1->h5, Rb1=>a8, Ke1->g1)
+  const tpM = token.match(/^([KQRBN])([a-h])([1-8])(?:->|=>)([a-h])([1-8])$/);
+  if (tpM && state.variant === 'teleport') {
+    const fr = 8 - Number(tpM[3]);
+    const fc = tpM[2].charCodeAt(0) - 97;
+    const tr = 8 - Number(tpM[5]);
+    const tc = tpM[4].charCodeAt(0) - 97;
+    const side = state.teleporters?.[state.turn];
+    if (side && !side.activated && !side.exitSq && typeof assignTeleportExitSquare === 'function') {
+      assignTeleportExitSquare(state, state.turn, { r: tr, c: tc });
+    }
+    const freshLegal = getLegalMovesForSquare(state, fr, fc);
+    return freshLegal.find((m) => m.isTeleport && m.to.r === tr && m.to.c === tc) || null;
+  }
+
   // 4. Standard / Cannibal / Variant SAN: e.g. e4, exd5, Nf3, Nbxd7, R1a3, Qd1xf3, a8=Q, e8Q
   let promo = null;
   let core = token;
@@ -295,14 +311,28 @@ function resolveSanOrUciToken(state, rawToken) {
   return null;
 }
 
-function replayPgnTokensOnVariant(tokens, variant, startFen) {
+function parseAlgSqObj(str) {
+  if (typeof str !== 'string') return null;
+  const m = str.trim().toLowerCase().match(/^([a-h])([1-8])$/);
+  if (!m) return null;
+  return { r: 8 - Number(m[2]), c: m[1].charCodeAt(0) - 97 };
+}
+
+function replayPgnTokensOnVariant(tokens, variant, startFen, headers = {}) {
   let state;
   if (startFen) {
     const parsedFen = parseFenToState(startFen, variant);
     if (!parsedFen.ok) return parsedFen;
     state = parsedFen.state;
   } else {
-    state = createInitialState(variant, variant === 'secret' ? { ready: true } : {});
+    const initOpts = variant === 'secret' || variant === 'teleport' ? { ready: true } : {};
+    if (variant === 'teleport') {
+      const wEx = parseAlgSqObj(headers.WhiteExit);
+      const bEx = parseAlgSqObj(headers.BlackExit);
+      if (wEx) initOpts.whiteExitSq = wEx;
+      if (bEx) initOpts.blackExitSq = bEx;
+    }
+    state = createInitialState(variant, initOpts);
   }
   if (variant === 'dice' && state.dice) {
     setDiceRoll(state, 6, 6);
@@ -340,7 +370,13 @@ function replayPgnTokensOnVariant(tokens, variant, startFen) {
     }
     const next = mv.isDrop
       ? tryMakeDrop(state, mv.dropType, mv.to)
-      : tryMakeMove(state, mv.from, mv.to, mv.promotion || null);
+      : tryMakeMove(
+          state,
+          mv.from,
+          mv.to,
+          mv.promotion || null,
+          typeof mv.isTeleport === 'boolean' ? mv.isTeleport : null
+        );
     if (!next) {
       return {
         ok: false,
@@ -385,10 +421,15 @@ function parsePgnToState(pgnText, preferredVariant = null) {
     variant = 'crazyhouse';
   }
 
-  let res = replayPgnTokensOnVariant(tokens, variant, startFen);
+  // Auto-detect Teleport Chess if any teleport token (-> or =>) is present and variant wasn't locked
+  if (!headerVariant && !preferredVariant && tokens.some((t) => /^[KQRBN][a-h][1-8](?:->|=>)[a-h][1-8]/.test(t.replace(/^\d+\.+/, '')))) {
+    variant = 'teleport';
+  }
+
+  let res = replayPgnTokensOnVariant(tokens, variant, startFen, headers);
   // Smart auto-detection: if a standard PGN fails because of a self-capture (like Nbxd7), retry as Cannibal!
   if (!res.ok && !headerVariant && (!preferredVariant || preferredVariant === 'standard')) {
-    const cannibalRetry = replayPgnTokensOnVariant(tokens, 'cannibal', startFen);
+    const cannibalRetry = replayPgnTokensOnVariant(tokens, 'cannibal', startFen, headers);
     if (cannibalRetry.ok) {
       res = cannibalRetry;
     }

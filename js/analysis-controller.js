@@ -1,7 +1,7 @@
 /* Unified Auto-Variant Game Analysis, Full Game Review & Secret "lol" Live Arrows */
 'use strict';
 
-const ANALYSIS_ASSET_QUERY = '?v=20261214d';
+const ANALYSIS_ASSET_QUERY = '?v=20261214e';
 
 const analysisState = {
   enabled: false,          // Explicit Analysis Mode (Eval Bar + Top 3 Lines + Best Arrows + Game Review)
@@ -123,6 +123,7 @@ function getAnalysisEngineDisplayName(variant) {
   if (v === 'dice') return 'Apex Dice';
   if (v === 'fog') return 'Apex Fog';
   if (v === 'premove') return 'Apex Premove';
+  if (v === 'teleport') return 'Apex Teleport';
   return 'Apex Engine';
 }
 
@@ -330,7 +331,11 @@ function buildStateAtPly(plyIndex) {
     dice: cloneDiceState(frame.dice),
     schrodinger: cloneSchrodingerMeta(frame.schrodinger),
     laser:
-      typeof cloneLaserMeta === 'function' && frame.laser ? cloneLaserMeta(frame.laser) : null
+      typeof cloneLaserMeta === 'function' && frame.laser ? cloneLaserMeta(frame.laser) : null,
+    teleporters:
+      typeof cloneTeleportersMeta === 'function' && frame.teleporters
+        ? cloneTeleportersMeta(frame.teleporters)
+        : null
   };
   if (st.variant === 'dice' && (!st.dice || st.dice.rolled === false)) {
     st.dice = { values: [6, 6], rolled: true, isDoubles: true, noLegalMoves: false };
@@ -407,7 +412,8 @@ function buildArrowFromResolvedMove(move, turnColor) {
       isDrop: false,
       from: { r: move.from.r, c: move.from.c },
       to: { r: move.to.r, c: move.to.c },
-      promotion: move.promotion || null
+      promotion: move.promotion || null,
+      isTeleport: Boolean(move.isTeleport)
     };
   }
   return null;
@@ -1203,7 +1209,8 @@ async function runFullGameReview() {
             bm.from?.r === frame.lastMove.from?.r &&
             bm.from?.c === frame.lastMove.from?.c &&
             bm.to?.r === frame.lastMove.to?.r &&
-            bm.to?.c === frame.lastMove.to?.c)
+            bm.to?.c === frame.lastMove.to?.c &&
+            Boolean(bm.isTeleport) === Boolean(frame.lastMove.isTeleport))
     );
     const isBest = coordMatch || Boolean(bestSan && playedSan && playedSan === bestSan);
     const cls = classifyMoveQuality(moverWinDrop, isBest);
@@ -1236,7 +1243,11 @@ async function runFullGameReview() {
 function setAnalysisModeEnabled(enabled) {
   const next = Boolean(enabled);
   if (next && (net.mode === 'online' || net.mode === 'waiting' || net.mode === 'joining')) {
-    if (gameState.status === 'playing') {
+    if (
+      gameState.status === 'playing' ||
+      gameState.status === 'secret_pick' ||
+      gameState.status === 'teleport_pick'
+    ) {
       setGameFeedback('Finish or leave your live online match before opening Analysis Mode.', true);
       return;
     }
@@ -1262,7 +1273,11 @@ function setAnalysisModeEnabled(enabled) {
 
 function openPgnImportModal(prefillCurrent = false) {
   if (net.mode === 'online' || net.mode === 'waiting' || net.mode === 'joining') {
-    if (gameState.status === 'playing') {
+    if (
+      gameState.status === 'playing' ||
+      gameState.status === 'secret_pick' ||
+      gameState.status === 'teleport_pick'
+    ) {
       setGameFeedback('Leave your active online match before importing a PGN or FEN.', true);
       return;
     }
@@ -1492,7 +1507,8 @@ function renderAnalysisUI() {
             if (ln.move.isDrop) {
               submitPlayerDrop(ln.move.dropType, ln.move.to, false);
             } else if (ln.move.from && ln.move.to) {
-              submitPlayerMove(ln.move.from, ln.move.to, ln.move.promotion || null, false, false);
+              const preferTp = typeof ln.move.isTeleport === 'boolean' ? ln.move.isTeleport : null;
+              submitPlayerMove(ln.move.from, ln.move.to, ln.move.promotion || null, false, false, preferTp);
             }
           }
         });

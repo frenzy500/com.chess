@@ -232,9 +232,13 @@ function clearBoardTransientUI() {
   clearSelection();
   clearAnnotations();
   closePromotionPicker();
+  if (typeof resetTeleportRuntimeVisuals === 'function') {
+    resetTeleportRuntimeVisuals();
+  }
   resetResignConfirm();
   pendingSlideAnim = null;
   secretPickCol = null;
+  teleportPickSq = null;
 }
 
 function getDisplayedLegalMovesForSquare(state, r, c) {
@@ -474,6 +478,23 @@ function requestOrOpenPromotion(from, to, viaDrag = false) {
     return false;
   }
 
+  const normalMoves = legal.filter((m) => !m.isTeleport);
+  const teleportMoves = legal.filter((m) => m.isTeleport);
+  if (normalMoves.length > 0 && teleportMoves.length > 0) {
+    const liveBoard = getInteractiveLiveBoard();
+    const moverColor = getPieceColor(liveBoard[from.r][from.c]) || gameState.turn;
+    clearSelection();
+    if (typeof openTeleportChoicePicker === 'function') {
+      openTeleportChoicePicker(from, to, moverColor, viaDrag);
+      renderBoard();
+      return true;
+    }
+  }
+  if (teleportMoves.length > 0 && normalMoves.length === 0) {
+    submitPlayerMove(from, to, null, viaDrag, false, true);
+    return true;
+  }
+
   if (legal[0].promotion !== null) {
     if (getPromotionTypes(gameState).length === 1) {
       submitPlayerMove(from, to, legal[0].promotion, viaDrag, false);
@@ -487,7 +508,7 @@ function requestOrOpenPromotion(from, to, viaDrag = false) {
     return true;
   }
 
-  submitPlayerMove(from, to, null, viaDrag, false);
+  submitPlayerMove(from, to, null, viaDrag, false, false);
   return true;
 }
 
@@ -510,7 +531,7 @@ function findMatchedLegalMove(state, from, to, promotion = null) {
   return legalMoves[0];
 }
 
-function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = false) {
+function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = false, preferTeleport = null) {
   if (!fromPremove) {
     clearSelection();
     clearAnnotations();
@@ -523,7 +544,9 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
     const isPremoveVar = Boolean(getVariantDef(gameState).premoveChess);
     const isLaserVar = Boolean(getVariantDef(gameState).laserChess);
     const matchedMove = isLaserVar ? findMatchedLegalMove(prevState, from, to, promotion) : null;
-    const next = matchedMove ? applyMove(prevState, matchedMove) : tryMakeMove(gameState, from, to, promotion);
+    const next = matchedMove
+      ? applyMove(prevState, matchedMove)
+      : tryMakeMove(gameState, from, to, promotion, preferTeleport);
     if (next) {
       gameState = next;
       viewPly = gameState.moveHistory.length;
@@ -539,7 +562,9 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
         }
       }
       const allowAnim =
-        !latestFrame?.meta?.fizzled && (!viaDrag || Boolean(latestFrame?.meta?.intercepted));
+        !latestFrame?.meta?.fizzled &&
+        !latestFrame?.meta?.isTeleport &&
+        (!viaDrag || Boolean(latestFrame?.meta?.intercepted));
       if (allowAnim) {
         queueSlideAnimationFromFrame(latestFrame);
       }
@@ -571,7 +596,9 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
     const isPremoveVar = Boolean(getVariantDef(gameState).premoveChess);
     const isLaserVar = Boolean(getVariantDef(gameState).laserChess);
     const matchedMove = isLaserVar ? findMatchedLegalMove(prevState, from, to, promotion) : null;
-    const next = matchedMove ? applyMove(prevState, matchedMove) : tryMakeMove(gameState, from, to, promotion);
+    const next = matchedMove
+      ? applyMove(prevState, matchedMove)
+      : tryMakeMove(gameState, from, to, promotion, preferTeleport);
     if (next) {
       gameState = next;
       viewPly = gameState.moveHistory.length;
@@ -580,7 +607,9 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
         premoveOutcomeNotice = describePremoveOutcomeForMover(latestFrame);
       }
       const allowAnim =
-        !latestFrame?.meta?.fizzled && (!viaDrag || Boolean(latestFrame?.meta?.intercepted));
+        !latestFrame?.meta?.fizzled &&
+        !latestFrame?.meta?.isTeleport &&
+        (!viaDrag || Boolean(latestFrame?.meta?.intercepted));
       if (allowAnim) {
         queueSlideAnimationFromFrame(latestFrame);
       }
@@ -622,7 +651,9 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
       const isPremoveVar = Boolean(getVariantDef(gameState).premoveChess);
       const isLaserVar = Boolean(getVariantDef(gameState).laserChess);
       const matchedMove = isLaserVar ? findMatchedLegalMove(prevState, from, to, promotion) : null;
-      const candidate = matchedMove ? applyMove(prevState, matchedMove) : tryMakeMove(gameState, from, to, promotion);
+      const candidate = matchedMove
+        ? applyMove(prevState, matchedMove)
+        : tryMakeMove(gameState, from, to, promotion, preferTeleport);
       if (!candidate) {
         const pinTrigger = checkSecretQueenPinInteraction(gameState, from, to);
         if (pinTrigger) {
@@ -655,7 +686,9 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
         premoveOutcomeNotice = describePremoveOutcomeForMover(latestFrame);
       }
       const allowAnim =
-        !latestFrame?.meta?.fizzled && (!viaDrag || Boolean(latestFrame?.meta?.intercepted));
+        !latestFrame?.meta?.fizzled &&
+        !latestFrame?.meta?.isTeleport &&
+        (!viaDrag || Boolean(latestFrame?.meta?.intercepted));
       if (allowAnim) {
         queueSlideAnimationFromFrame(latestFrame);
       }
@@ -702,7 +735,7 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
         renderAll();
         return;
       }
-      const preview = tryMakeMove(gameState, from, to, promotion);
+      const preview = tryMakeMove(gameState, from, to, promotion, preferTeleport);
       if (!preview) {
         const pinTrigger = checkSecretQueenPinInteraction(gameState, from, to);
         if (pinTrigger) {
@@ -734,8 +767,9 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
       viewPly = gameState.moveHistory.length;
       drag.justDroppedMove = Boolean(viaDrag);
 
-      if (!viaDrag) {
-        queueSlideAnimationFromFrame(gameState.historyFrames[gameState.historyFrames.length - 1]);
+      const latestGuestFrame = gameState.historyFrames[gameState.historyFrames.length - 1];
+      if (!viaDrag && !latestGuestFrame?.meta?.isTeleport) {
+        queueSlideAnimationFromFrame(latestGuestFrame);
       }
       if (fromPremove && typeof setTimeout === 'function') {
         const snapPrev = prevState;
@@ -749,7 +783,8 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
         type: 'move_request',
         from: { r: from.r, c: from.c },
         to: { r: to.r, c: to.c },
-        promotion: promotion || null
+        promotion: promotion || null,
+        isTeleport: typeof preferTeleport === 'boolean' ? preferTeleport : null
       });
       if (isLaserVar && typeof syncGuestLaserWatchdog === 'function') {
         syncGuestLaserWatchdog();

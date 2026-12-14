@@ -42,6 +42,7 @@ function getBotEngineName(variant, elo) {
   if (v === 'secret') return 'Apex Secret';
   if (v === 'fog') return 'Apex Fog';
   if (v === 'cannibal') return 'Apex Cannibal';
+  if (v === 'teleport') return 'Apex Teleport';
   return 'Apex Engine';
 }
 
@@ -125,15 +126,20 @@ function parseUciMoveForState(uciStr, state) {
     return legalDrops.find((m) => m.to.r === to.r && m.to.c === to.c) || null;
   }
 
-  const moveMatch = s.match(/^([a-h])([1-8])([a-h])([1-8])([qrbn])?$/i);
+  const moveMatch = s.match(/^([a-h])([1-8])([a-h])([1-8])([qrbn])?(t)?$/i);
   if (!moveMatch) return null;
   const from = { r: 8 - Number(moveMatch[2]), c: moveMatch[1].charCodeAt(0) - 97 };
   const to = { r: 8 - Number(moveMatch[4]), c: moveMatch[3].charCodeAt(0) - 97 };
   const promo = moveMatch[5] ? moveMatch[5].toLowerCase() : null;
+  const wantTeleport = Boolean(moveMatch[6]);
 
   const legal = getLegalMovesForSquare(state, from.r, from.c);
   const matching = legal.filter((m) => m.to.r === to.r && m.to.c === to.c);
   if (matching.length === 0) return null;
+  if (matching.length > 1) {
+    const tpExact = matching.find((m) => Boolean(m.isTeleport) === wantTeleport);
+    if (tpExact) return tpExact;
+  }
   if (matching[0].promotion !== null) {
     const wanted = promo || 'q';
     return matching.find((m) => m.promotion === wanted) || matching[0];
@@ -378,6 +384,10 @@ function makeFastSearchState(state) {
       : null,
     dice: cloneDiceState(state.dice),
     schrodinger: cloneSchrodingerMeta(state.schrodinger),
+    teleporters:
+      typeof cloneTeleportersMeta === 'function' && state.teleporters
+        ? cloneTeleportersMeta(state.teleporters)
+        : null,
     fogMasked: false,
     fogVisible: null,
     fogLegalMoves: null,
@@ -393,7 +403,41 @@ function applyFastSearchMove(state, move) {
   const enemyColor = turnColor === 'w' ? 'b' : 'w';
   let capturedType = null;
 
-  if (move.isDrop) {
+  if (move.isTeleport && vDef.teleportChess) {
+    const movingCode = state.board[move.from.r]?.[move.from.c];
+    if (!movingCode) return null;
+    const pieceColor = getPieceColor(movingCode);
+    const moverType = getPieceType(movingCode);
+    const swappedCode = state.board[move.to.r]?.[move.to.c] || null;
+    const swappedType = swappedCode ? getPieceType(swappedCode) : null;
+    const swapLandingSq = move.teleportEntranceSq || move.from;
+
+    next.board = executeTeleportOnBoard(state, move);
+    if (!next.teleporters) next.teleporters = createInitialTeleportersMeta();
+    const tpSide = next.teleporters[pieceColor];
+    if (tpSide && !tpSide.activated) {
+      tpSide.activated = true;
+      tpSide.entranceSq = { r: move.from.r, c: move.from.c };
+    }
+
+    if (pieceColor === 'w' && (moverType === 'k' || swappedType === 'k')) {
+      next.castling.wK = false;
+      next.castling.wQ = false;
+    }
+    if (pieceColor === 'b' && (moverType === 'k' || swappedType === 'k')) {
+      next.castling.bK = false;
+      next.castling.bQ = false;
+    }
+    const tpTouches = (r, c) =>
+      (move.from.r === r && move.from.c === c) ||
+      (move.to.r === r && move.to.c === c) ||
+      Boolean(swappedCode && swapLandingSq.r === r && swapLandingSq.c === c);
+    if (tpTouches(7, 7)) next.castling.wK = false;
+    if (tpTouches(7, 0)) next.castling.wQ = false;
+    if (tpTouches(0, 7)) next.castling.bK = false;
+    if (tpTouches(0, 0)) next.castling.bQ = false;
+    next.enPassant = null;
+  } else if (move.isDrop) {
     const dropColor = move.color || turnColor;
     const pIdx = next.pockets[dropColor].indexOf(move.dropType);
     if (pIdx >= 0) next.pockets[dropColor].splice(pIdx, 1);
@@ -555,13 +599,38 @@ function computeFastHash(state) {
   if (state.variant === 'crazyhouse') {
     h += '|' + (state.pockets.w.join('')) + '/' + (state.pockets.b.join(''));
   }
+  if (state.variant === 'teleport' && state.teleporters) {
+    const enc = (s) =>
+      s
+        ? `${s.activated ? 'A' : 'H'}${s.entranceSq ? `${s.entranceSq.r}${s.entranceSq.c}` : '-'}${s.exitSq ? `${s.exitSq.r}${s.exitSq.c}` : '-'}`
+        : '-';
+    h += '|T:' + enc(state.teleporters.w) + ':' + enc(state.teleporters.b);
+  }
   return h;
 }
 
 function getMoveIdKey(m) {
   if (!m) return '';
   if (m.isDrop) return `@${m.dropType}${m.to.r}${m.to.c}`;
-  return `${m.from.r}${m.from.c}${m.to.r}${m.to.c}${m.promotion || ''}`;
+  return `${m.from.r}${m.from.c}${m.to.r}${m.to.c}${m.promotion || ''}${m.isTeleport ? 't' : ''}`;
+}
+
+function moveToBotUci(m) {
+  if (!m) return '';
+  if (m.isDrop && m.to) {
+    return `${String(m.dropType || 'p').toUpperCase()}@${FILES[m.to.c]}${8 - m.to.r}`;
+  }
+  if (m.from && m.to) {
+    return (
+      FILES[m.from.c] +
+      (8 - m.from.r) +
+      FILES[m.to.c] +
+      (8 - m.to.r) +
+      (m.promotion || '') +
+      (m.isTeleport ? 't' : '')
+    );
+  }
+  return '';
 }
 
 function evaluateFastState(state, povColor) {
@@ -645,6 +714,42 @@ function evaluateFastState(state, povColor) {
     if (ba?.canBoardQmTake?.r) score -= 45;
   }
 
+  // Teleport Chess: reward usable deep portals, hidden-portal tactical flexibility & blocking enemy portals!
+  if (vDef.teleportChess && state.teleporters) {
+    for (const col of ['w', 'b']) {
+      const sign = col === 'w' ? 1 : -1;
+      const side = state.teleporters[col];
+      if (!side || !side.picked || !side.exitSq) continue;
+      const enemyKing = col === 'w' ? bKing : wKing;
+      const exitOcc = board[side.exitSq.r]?.[side.exitSq.c] || null;
+      const exitBlockedByEnemy = Boolean(exitOcc && getPieceColor(exitOcc) !== col);
+      const exitBlockedByPawn = Boolean(exitOcc && getPieceColor(exitOcc) === col && getPieceType(exitOcc) === 'p');
+      const advance = col === 'w' ? 7 - side.exitSq.r : side.exitSq.r;
+      const nearEnemyKing = enemyKing
+        ? Math.max(0, 5 - (Math.abs(side.exitSq.r - enemyKing.r) + Math.abs(side.exitSq.c - enemyKing.c)))
+        : 0;
+
+      if (!side.activated) {
+        if (!exitBlockedByEnemy && !exitBlockedByPawn) {
+          score += sign * (24 + advance * 4 + nearEnemyKing * 7);
+        }
+      } else if (side.entranceSq) {
+        const entOcc = board[side.entranceSq.r]?.[side.entranceSq.c] || null;
+        const entBlockedByEnemy = Boolean(entOcc && getPieceColor(entOcc) !== col);
+        const entBlockedByPawn = Boolean(entOcc && getPieceColor(entOcc) === col && getPieceType(entOcc) === 'p');
+        if (entBlockedByEnemy || exitBlockedByEnemy) {
+          // Opponent successfully parked a piece on our portal!
+          score -= sign * 48;
+        } else if (!entBlockedByPawn && !exitBlockedByPawn) {
+          score += sign * (18 + advance * 5 + nearEnemyKing * 9);
+          if (entOcc && getPieceColor(entOcc) === col && getPieceType(entOcc) !== 'p') {
+            score += sign * 16;
+          }
+        }
+      }
+    }
+  }
+
   // Capture-the-King variants: directly attacking enemy King on your upcoming turn is lethal!
   if (vDef.royalCaptureWins) {
     const wKingAttacked = isSquareAttacked(state, wKing.r, wKing.c, 'b');
@@ -686,6 +791,7 @@ function scoreMoveForOrdering(state, move, ttMoveKey, killerKey) {
   }
   if (move.promotion) s += 85000 + (BOT_PIECE_VAL[move.promotion] || 400);
   if (move.castleSide) s += 28000;
+  if (move.isTeleport) s += move.isTeleportSwap ? 24000 : 21000;
   if (move.isDrop) s += 24000 + (BOT_PIECE_VAL[move.dropType] || 100);
   if (mk && mk === killerKey) s += 45000;
   // Center preference for quiet moves
@@ -865,6 +971,8 @@ function runAlphaBetaSearch(rootState, options = {}) {
   // Order initial root moves cleanly
   rootMoves.sort((a, b) => scoreMoveForOrdering(rootFast, b, '', '') - scoreMoveForOrdering(rootFast, a, '', ''));
 
+  const multiPvCount = Math.max(1, Math.min(6, Number(options.multiPv) || 1));
+
   for (let d = 1; d <= maxDepth; d++) {
     aborted = false;
     const iterScored = [];
@@ -879,8 +987,9 @@ function runAlphaBetaSearch(rootState, options = {}) {
       if (child.status === 'king_captured' && child.winner === rootFast.turn) {
         sc = 29000;
       } else {
-        // Use wide window for top 5 candidates at low Elo so selectBotMoveByElo gets accurate MultiPV scores
-        const searchAlpha = elo < 2200 && i < 6 ? -35000 : alpha;
+        // Use wide window for top candidates at low Elo or MultiPV analysis so scores stay accurate
+        const wideLimit = multiPvCount > 1 ? Math.max(6, multiPvCount + 2) : elo < 2200 ? 6 : 0;
+        const searchAlpha = i < wideLimit ? -35000 : alpha;
         sc = -negamax(child, d - 1, -beta, -searchAlpha, 1);
       }
       if (aborted && d > 1) break;
@@ -896,17 +1005,25 @@ function runAlphaBetaSearch(rootState, options = {}) {
         rootMoves[i] = iterScored[i].move;
       }
       completedDepth = d;
-      if (bestRootScored[0]?.score >= 28000) break;
+      if (multiPvCount <= 1 && bestRootScored[0]?.score >= 28000) break;
     }
     if (getNowMs() >= deadline) break;
   }
 
-  const chosen = selectBotMoveByElo(bestRootScored, elo, options.rng || Math.random);
+  const chosen =
+    multiPvCount > 1
+      ? bestRootScored[0]
+      : selectBotMoveByElo(bestRootScored, elo, options.rng || Math.random);
+  const topCands = bestRootScored.slice(0, Math.max(3, multiPvCount)).map((x) => ({
+    uci: moveToBotUci(x.move),
+    score: x.score
+  }));
   return {
     move: chosen ? chosen.move : rootMoves[0],
     evalCp: chosen ? chosen.score : 0,
     depth: completedDepth,
-    nodes
+    nodes,
+    cands: topCands
   };
 }
 

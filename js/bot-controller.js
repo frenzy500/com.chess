@@ -1,7 +1,7 @@
 /* Unified Bot Match Controller: Tier-1 Stockfish WASM (UCI) + Tier-2 Variant Worker */
 'use strict';
 
-const BOT_ASSET_QUERY = '?v=20261214d';
+const BOT_ASSET_QUERY = '?v=20261214e';
 
 function isBotModeActive() {
   return net.mode === 'bot' && Boolean(botRuntime.active);
@@ -163,6 +163,12 @@ function startBotMatch(isRematch = false) {
   if (gameState.status === 'secret_pick') {
     const botCol = pickBotSecretQueenCol(gameState, botRuntime.botColor);
     assignSecretQueen(gameState, botRuntime.botColor, botCol);
+  }
+
+  // In Teleport Chess mode, let Bot secretly pick its hidden Exit Square upfront!
+  if (gameState.status === 'teleport_pick' && typeof pickBotTeleportExitSq === 'function') {
+    const botSq = pickBotTeleportExitSq(gameState, botRuntime.botColor);
+    assignTeleportExitSquare(gameState, botRuntime.botColor, botSq);
   }
 
   viewPly = 0;
@@ -440,7 +446,8 @@ function commitBotResolvedMove(reqId, move, meta = {}) {
         matchedMove = findMatchedLegalMove(gameState, move.from, move.to, move.promotion || null);
         next = matchedMove ? applyMove(gameState, matchedMove) : null;
       } else {
-        next = tryMakeMove(gameState, move.from, move.to, move.promotion || null);
+        const preferTp = typeof move.isTeleport === 'boolean' ? move.isTeleport : null;
+        next = tryMakeMove(gameState, move.from, move.to, move.promotion || null, preferTp);
       }
     }
 
@@ -473,7 +480,7 @@ function commitBotResolvedMove(reqId, move, meta = {}) {
       const latestFrame = gameState.historyFrames[gameState.historyFrames.length - 1];
       const hideBlindAnim =
         getVariantDef(gameState).premoveChess && gameState.status === 'playing';
-      if (!hideBlindAnim && !latestFrame?.meta?.fizzled) {
+      if (!hideBlindAnim && !latestFrame?.meta?.fizzled && !latestFrame?.meta?.isTeleport) {
         queueSlideAnimationFromFrame(latestFrame);
       }
     }
@@ -516,6 +523,21 @@ function scheduleBotActionIfNeeded() {
       const botCol = pickBotSecretQueenCol(gameState, botRuntime.botColor);
       assignSecretQueen(gameState, botRuntime.botColor, botCol);
       if (gameState.secretQueens.w.picked && gameState.secretQueens.b.picked) {
+        gameState.status = 'playing';
+        playSound('gameStart');
+      }
+      renderAll();
+    }
+    if (gameState.status !== 'playing') return;
+  }
+
+  // Teleport Chess setup: ensure Bot has picked its hidden Exit Square
+  if (gameState.status === 'teleport_pick') {
+    const botTp = gameState.teleporters?.[botRuntime.botColor];
+    if (botTp && !botTp.picked && typeof pickBotTeleportExitSq === 'function') {
+      const botSq = pickBotTeleportExitSq(gameState, botRuntime.botColor);
+      assignTeleportExitSquare(gameState, botRuntime.botColor, botSq);
+      if (gameState.teleporters.w.picked && gameState.teleporters.b.picked) {
         gameState.status = 'playing';
         playSound('gameStart');
       }

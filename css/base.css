@@ -74,6 +74,10 @@
   --var-laser-border: #78364e;
   --var-laser-fg: #f4729e;
 
+  --var-teleport-bg: #232544;
+  --var-teleport-border: #4a5096;
+  --var-teleport-fg: #93a8ff;
+
   --board-size: min(75vh, calc(100vw - 410px), 660px);
 }
 

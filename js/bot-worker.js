@@ -10,6 +10,7 @@ importScripts(
   'variants.js' + querySuffix,
   'schrodinger.js' + querySuffix,
   'premove-chess.js' + querySuffix,
+  'teleport-chess.js' + querySuffix,
   'engine.js' + querySuffix,
   'bot-search.js' + querySuffix
 );
@@ -755,7 +756,8 @@ self.onmessage = async function (e) {
     if (!result || (!result.move && !isAnalyze)) {
       result = findBestTier2BotMove(state, botColor, {
         elo,
-        timeBudgetMs: budgetMs
+        timeBudgetMs: budgetMs,
+        multiPv
       });
     }
 
@@ -771,7 +773,8 @@ self.onmessage = async function (e) {
                     (8 - result.move.from.r) +
                     FILES[result.move.to.c] +
                     (8 - result.move.to.r) +
-                    (result.move.promotion || ''),
+                    (result.move.promotion || '') +
+                    (result.move.isTeleport ? 't' : ''),
                   score: result.evalCp || 0
                 }
               ]

@@ -26,7 +26,7 @@ let guestReconnectAttempts = 0;
 let guestReconnectTimer = null;
 
 const setupConfig = {
-  variant: 'standard', // 'standard' | 'cannibal' | 'crazyhouse' | 'fog' | 'secret' | 'dice' | 'schrodinger' | 'premove'
+  variant: 'standard', // 'standard' | 'cannibal' | 'crazyhouse' | 'fog' | 'secret' | 'dice' | 'schrodinger' | 'premove' | 'laser' | 'teleport'
   timed: true,
   minutes: 10,         // 1..60 minutes
   incrementSec: 5,     // 0..60 seconds gained per turn
@@ -130,6 +130,8 @@ let previewArrow = null;       // Live arrow while right-click dragging
 let resignConfirmTimer = null;
 let opponentDisconnected = false;
 let secretPickCol = null;
+let teleportPickSq = null;     // { r, c } selected during teleport_pick setup
+let pendingTeleportChoice = null; // { from, to, color, viaDrag } when First Teleport overlaps a normal move
 
 // Peer-to-Peer Chat Session State (persists across rematches in the same room)
 const CHAT_MAX_MESSAGES = 120;

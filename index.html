@@ -7,14 +7,15 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <title>Chess — Instant Multiplayer Chess</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23739552'/%3E%3Crect x='4' y='4' width='12' height='12' rx='1' fill='%23ebecd0'/%3E%3Crect x='16' y='16' width='12' height='12' rx='1' fill='%23ebecd0'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/base.css?v=20261214d">
-  <link rel="stylesheet" href="css/board.css?v=20261214d">
-  <link rel="stylesheet" href="css/sidebar.css?v=20261214d">
-  <link rel="stylesheet" href="css/chat.css?v=20261214d">
-  <link rel="stylesheet" href="css/editor.css?v=20261214d">
-  <link rel="stylesheet" href="css/analysis.css?v=20261214d">
-  <link rel="stylesheet" href="css/laser.css?v=20261214d">
-  <link rel="stylesheet" href="css/responsive.css?v=20261214d">
+  <link rel="stylesheet" href="css/base.css?v=20261214e">
+  <link rel="stylesheet" href="css/board.css?v=20261214e">
+  <link rel="stylesheet" href="css/sidebar.css?v=20261214e">
+  <link rel="stylesheet" href="css/chat.css?v=20261214e">
+  <link rel="stylesheet" href="css/editor.css?v=20261214e">
+  <link rel="stylesheet" href="css/analysis.css?v=20261214e">
+  <link rel="stylesheet" href="css/laser.css?v=20261214e">
+  <link rel="stylesheet" href="css/teleport.css?v=20261214e">
+  <link rel="stylesheet" href="css/responsive.css?v=20261214e">
 </head>
 <body>
   <!-- Inline Vector Icon Sprite (Font Awesome 6 Free Solid CC-BY-4.0 & Game-Icons CC-BY-3.0) -->
@@ -68,6 +69,13 @@
     <symbol id="icon-variant-laser" viewBox="0 0 24 24">
       <path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M12 2.5v11.5M5.5 15.5a6.5 6.5 0 1 0 13 0 6.5 6.5 0 1 0-13 0M8.5 15.5h7M12 12v7"/>
       <circle cx="12" cy="15.5" r="2.1" fill="currentColor"/>
+    </symbol>
+
+    <!-- Teleport Chess: Twin 1-Way Spatial Portal Rings & Warp Arrow -->
+    <symbol id="icon-variant-teleport" viewBox="0 0 24 24">
+      <ellipse cx="6.2" cy="12" rx="3.4" ry="7.2" fill="none" stroke="currentColor" stroke-width="2.1"/>
+      <ellipse cx="17.8" cy="12" rx="3.4" ry="7.2" fill="none" stroke="currentColor" stroke-width="2.1" stroke-dasharray="3.2 2.2"/>
+      <path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M8.5 12h7.6M13.5 9.2 16.3 12l-2.8 2.8"/>
     </symbol>
 
     <!-- UI Utility Icons (Lucide ISC) -->
@@ -182,9 +190,17 @@
             <!-- Laser Chess Public Grade Badges, Shield Rings & Laser Beam VFX Layer -->
             <div class="laser-vfx-layer hidden" id="laser-vfx-layer" aria-hidden="true"></div>
 
+            <!-- Teleport Chess Portal Rings, Directional Beam & Warp Burst Layer -->
+            <div class="teleport-vfx-layer" id="teleport-vfx-layer" aria-hidden="true"></div>
+
             <!-- Pawn Promotion Chooser -->
             <div class="promotion-backdrop hidden" id="promotion-backdrop">
               <div class="promotion-menu" id="promotion-menu" role="dialog" aria-label="Choose promotion piece"></div>
+            </div>
+
+            <!-- Teleport Chess Ambiguous Move vs Teleport Chooser -->
+            <div class="teleport-choice-backdrop hidden" id="teleport-choice-backdrop">
+              <div class="teleport-choice-menu" id="teleport-choice-menu" role="dialog" aria-label="Choose normal move or teleport"></div>
             </div>
 
             <!-- Premove Chess Local Pass-and-Play Privacy Curtain -->
@@ -270,6 +286,18 @@
           <div class="laser-sides" id="laser-sides"></div>
           <div class="laser-event-banner" id="laser-event-banner">Match or beat your last move to stay safe.</div>
         </div>
+
+        <!-- Teleport Chess Live Portal Status HUD -->
+        <div class="teleport-hud hidden" id="teleport-hud" role="region" aria-label="Teleport Chess portals">
+          <div class="teleport-hud-head">
+            <span class="teleport-hud-title-wrap">
+              <svg width="14" height="14" aria-hidden="true"><use href="#icon-variant-teleport"></use></svg>
+              <span>Teleport Chess</span>
+            </span>
+          </div>
+          <div class="teleport-sides" id="teleport-sides"></div>
+          <div class="teleport-event-banner" id="teleport-event-banner">Pick a secret Exit Square before Move 1.</div>
+        </div>
       </div>
 
       <!-- Secret Queen Match Setup Bar -->
@@ -278,6 +306,15 @@
         <div class="secret-pick-actions">
           <button type="button" class="btn btn-secondary btn-sm" id="secret-random-btn">Random</button>
           <button type="button" class="btn btn-primary btn-sm" id="secret-confirm-btn" disabled>Confirm</button>
+        </div>
+      </div>
+
+      <!-- Teleport Chess Secret Exit Setup Bar -->
+      <div class="teleport-pick-bar hidden" id="teleport-pick-bar">
+        <span class="teleport-pick-text" id="teleport-pick-text">Pick your secret Exit Square: tap any square</span>
+        <div class="teleport-pick-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="teleport-random-btn">Random</button>
+          <button type="button" class="btn btn-primary btn-sm" id="teleport-confirm-btn" disabled>Confirm</button>
         </div>
       </div>
 
@@ -570,6 +607,14 @@
               <span class="variant-card-title">Laser Chess</span>
               <span class="variant-info-dot" data-variant-info="laser" role="button" tabindex="0" aria-label="About Laser Chess rules">i</span>
             </button>
+
+            <button type="button" class="variant-btn" data-variant="teleport">
+              <span class="variant-icon-badge" data-variant="teleport" aria-hidden="true">
+                <svg class="variant-glyph"><use href="#icon-variant-teleport"></use></svg>
+              </span>
+              <span class="variant-card-title">Teleport</span>
+              <span class="variant-info-dot" data-variant-info="teleport" role="button" tabindex="0" aria-label="About Teleport Chess rules">i</span>
+            </button>
           </div>
 
           <div class="preset-row" id="preset-row">
@@ -708,6 +753,12 @@
                 <svg class="variant-glyph"><use href="#icon-variant-laser"></use></svg>
               </span>
               <span class="variant-card-title">Laser Chess</span>
+            </button>
+            <button type="button" class="variant-btn" data-variant="teleport">
+              <span class="variant-icon-badge" data-variant="teleport" aria-hidden="true">
+                <svg class="variant-glyph"><use href="#icon-variant-teleport"></use></svg>
+              </span>
+              <span class="variant-card-title">Teleport</span>
             </button>
           </div>
 
@@ -850,6 +901,7 @@
               <button type="button" class="editor-chip" data-variant="schrodinger">Schr&ouml;dinger</button>
               <button type="button" class="editor-chip" data-variant="premove">Premove</button>
               <button type="button" class="editor-chip" data-variant="laser">Laser</button>
+              <button type="button" class="editor-chip" data-variant="teleport">Teleport</button>
             </div>
           </div>
 
@@ -988,6 +1040,14 @@
             </span>
             <span class="variant-card-title">Laser Chess</span>
             <span class="variant-info-dot" data-variant-info="laser" role="button" tabindex="0" aria-label="About Laser Chess rules">i</span>
+          </button>
+
+          <button type="button" class="variant-btn" data-variant="teleport">
+            <span class="variant-icon-badge" data-variant="teleport" aria-hidden="true">
+              <svg class="variant-glyph"><use href="#icon-variant-teleport"></use></svg>
+            </span>
+            <span class="variant-card-title">Teleport Chess</span>
+            <span class="variant-info-dot" data-variant-info="teleport" role="button" tabindex="0" aria-label="About Teleport Chess rules">i</span>
           </button>
         </div>
       </section>
@@ -1143,6 +1203,11 @@
             <span>Laser Chess</span>
             <span class="variant-info-dot variant-info-dot-sm" data-variant-info="laser" role="button" tabindex="0" aria-label="About Laser Chess rules">i</span>
           </button>
+          <button type="button" class="local-variant-btn" data-variant="teleport">
+            <svg class="variant-mini-glyph" aria-hidden="true"><use href="#icon-variant-teleport"></use></svg>
+            <span>Teleport</span>
+            <span class="variant-info-dot variant-info-dot-sm" data-variant-info="teleport" role="button" tabindex="0" aria-label="About Teleport Chess rules">i</span>
+          </button>
         </div>
         <div class="controls-row" id="local-controls">
           <button type="button" class="btn btn-secondary" id="reset-local-btn">Reset Board</button>
@@ -1199,6 +1264,7 @@
           <option value="schrodinger">Schr&ouml;dinger's Chess</option>
           <option value="premove">Premove Chess</option>
           <option value="laser">Laser Chess</option>
+          <option value="teleport">Teleport Chess</option>
         </select>
       </div>
       <textarea
@@ -1230,30 +1296,32 @@
     src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"
     onerror="var s=document.createElement('script');s.src='https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';document.head.appendChild(s);"
   ></script>
-  <script src="js/variants.js?v=20261214d"></script>
-  <script src="js/schrodinger.js?v=20261214d"></script>
-  <script src="js/premove-chess.js?v=20261214d"></script>
-  <script src="js/laser-chess.js?v=20261214d"></script>
-  <script src="js/engine.js?v=20261214d"></script>
-  <script src="js/bot-search.js?v=20261214d"></script>
-  <script src="js/pgn-import.js?v=20261214d"></script>
-  <script src="js/audio.js?v=20261214d"></script>
-  <script src="js/pieces.js?v=20261214d"></script>
-  <script src="js/state.js?v=20261214d"></script>
-  <script src="js/network-codec.js?v=20261214d"></script>
-  <script src="js/network-transport.js?v=20261214d"></script>
-  <script src="js/network-session.js?v=20261214d"></script>
-  <script src="js/ui-premoves.js?v=20261214d"></script>
-  <script src="js/ui-input.js?v=20261214d"></script>
-  <script src="js/ui-board.js?v=20261214d"></script>
-  <script src="js/ui-dice.js?v=20261214d"></script>
-  <script src="js/ui-schrodinger.js?v=20261214d"></script>
-  <script src="js/ui-laser.js?v=20261214d"></script>
-  <script src="js/ui-chat.js?v=20261214d"></script>
-  <script src="js/ui-panels.js?v=20261214d"></script>
-  <script src="js/bot-controller.js?v=20261214d"></script>
-  <script src="js/laser-controller.js?v=20261214d"></script>
-  <script src="js/analysis-controller.js?v=20261214d"></script>
-  <script src="js/main.js?v=20261214d"></script>
+  <script src="js/variants.js?v=20261214e"></script>
+  <script src="js/schrodinger.js?v=20261214e"></script>
+  <script src="js/premove-chess.js?v=20261214e"></script>
+  <script src="js/laser-chess.js?v=20261214e"></script>
+  <script src="js/teleport-chess.js?v=20261214e"></script>
+  <script src="js/engine.js?v=20261214e"></script>
+  <script src="js/bot-search.js?v=20261214e"></script>
+  <script src="js/pgn-import.js?v=20261214e"></script>
+  <script src="js/audio.js?v=20261214e"></script>
+  <script src="js/pieces.js?v=20261214e"></script>
+  <script src="js/state.js?v=20261214e"></script>
+  <script src="js/network-codec.js?v=20261214e"></script>
+  <script src="js/network-transport.js?v=20261214e"></script>
+  <script src="js/network-session.js?v=20261214e"></script>
+  <script src="js/ui-premoves.js?v=20261214e"></script>
+  <script src="js/ui-input.js?v=20261214e"></script>
+  <script src="js/ui-board.js?v=20261214e"></script>
+  <script src="js/ui-dice.js?v=20261214e"></script>
+  <script src="js/ui-schrodinger.js?v=20261214e"></script>
+  <script src="js/ui-laser.js?v=20261214e"></script>
+  <script src="js/ui-teleport.js?v=20261214e"></script>
+  <script src="js/ui-chat.js?v=20261214e"></script>
+  <script src="js/ui-panels.js?v=20261214e"></script>
+  <script src="js/bot-controller.js?v=20261214e"></script>
+  <script src="js/laser-controller.js?v=20261214e"></script>
+  <script src="js/analysis-controller.js?v=20261214e"></script>
+  <script src="js/main.js?v=20261214e"></script>
 </body>
 </html>

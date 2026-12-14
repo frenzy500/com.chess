@@ -194,6 +194,12 @@
     color: var(--var-laser-fg);
   }
 
+  .mobile-variant-pill[data-variant="teleport"] {
+    background: var(--var-teleport-bg);
+    border-color: var(--var-teleport-border);
+    color: var(--var-teleport-fg);
+  }
+
   .mobile-variant-pill .variant-glyph {
     width: 14px;
     height: 14px;

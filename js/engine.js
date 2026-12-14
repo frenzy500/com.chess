@@ -218,7 +218,8 @@ function cloneLastMove(lm) {
     from: lm.from ? { r: lm.from.r, c: lm.from.c } : null,
     to: lm.to ? { r: lm.to.r, c: lm.to.c } : null,
     isDrop: Boolean(lm.isDrop),
-    dropType: lm.dropType || null
+    dropType: lm.dropType || null,
+    isTeleport: Boolean(lm.isTeleport)
   };
 }
 
@@ -276,6 +277,7 @@ function makeHistoryFrame(state, meta = null) {
     dice: cloneDiceState(state.dice),
     schrodinger: cloneSchrodingerMeta(state.schrodinger),
     laser: cloneLaserMeta(state.laser),
+    teleporters: state.teleporters ? cloneTeleportersMeta(state.teleporters) : null,
     fogVisible,
     fogVis,
     meta: meta ? { ...meta } : null
@@ -305,7 +307,12 @@ function createInitialState(variant = 'standard', options = {}) {
     enPassant: null,
     halfMoveClock: 0,
     fullMoveNumber: 1,
-    status: cleanVariant === 'secret' && !options.ready ? 'secret_pick' : 'playing',
+    status:
+      cleanVariant === 'secret' && !options.ready
+        ? 'secret_pick'
+        : cleanVariant === 'teleport' && !options.ready
+          ? 'teleport_pick'
+          : 'playing',
     winner: null,
     inCheck: false,
     lastMove: null,
@@ -342,6 +349,25 @@ function createInitialState(variant = 'standard', options = {}) {
     laser:
       cleanVariant === 'laser'
         ? cloneLaserMeta(options.laser) || createInitialLaserMeta()
+        : null,
+    teleporters:
+      cleanVariant === 'teleport'
+        ? options.teleporters
+          ? cloneTeleportersMeta(options.teleporters)
+          : {
+              w: {
+                exitSq: options.whiteExitSq ? { r: options.whiteExitSq.r, c: options.whiteExitSq.c } : null,
+                entranceSq: null,
+                activated: false,
+                picked: Boolean(options.whiteExitSq || options.ready)
+              },
+              b: {
+                exitSq: options.blackExitSq ? { r: options.blackExitSq.r, c: options.blackExitSq.c } : null,
+                entranceSq: null,
+                activated: false,
+                picked: Boolean(options.blackExitSq || options.ready)
+              }
+            }
         : null
   };
   if (cleanVariant === 'dice') {
@@ -401,6 +427,13 @@ function createCustomState(config = {}) {
     }
   }
 
+  let teleporters = null;
+  if (cleanVariant === 'teleport') {
+    teleporters = config.teleporters
+      ? cloneTeleportersMeta(config.teleporters)
+      : createInitialTeleportersMeta();
+  }
+
   const state = {
     variant: cleanVariant,
     board: customBoard,
@@ -412,7 +445,9 @@ function createCustomState(config = {}) {
     status:
       cleanVariant === 'secret' && (!secretQueens?.w?.picked || !secretQueens?.b?.picked)
         ? 'secret_pick'
-        : 'playing',
+        : cleanVariant === 'teleport' && (!teleporters?.w?.picked || !teleporters?.b?.picked)
+          ? 'teleport_pick'
+          : 'playing',
     winner: null,
     inCheck: false,
     lastMove: null,
@@ -435,7 +470,8 @@ function createCustomState(config = {}) {
     laser:
       cleanVariant === 'laser'
         ? cloneLaserMeta(config.laser) || createInitialLaserMeta()
-        : null
+        : null,
+    teleporters
   };
 
   if (cleanVariant === 'schrodinger') {
@@ -541,6 +577,7 @@ function cloneState(state) {
       dice: cloneDiceState(f.dice),
       schrodinger: cloneSchrodingerMeta(f.schrodinger),
       laser: cloneLaserMeta(f.laser),
+      teleporters: f.teleporters ? cloneTeleportersMeta(f.teleporters) : null,
       fogVisible: Array.isArray(f.fogVisible) ? f.fogVisible.slice() : null,
       fogVis: f.fogVis
         ? {
@@ -574,7 +611,8 @@ function cloneState(state) {
       : null,
     dice: cloneDiceState(state.dice),
     schrodinger: cloneSchrodingerMeta(state.schrodinger),
-    laser: cloneLaserMeta(state.laser)
+    laser: cloneLaserMeta(state.laser),
+    teleporters: state.teleporters ? cloneTeleportersMeta(state.teleporters) : null
   };
 }
 
@@ -624,6 +662,17 @@ function computePositionKey(state) {
     const capW = (state.captured?.b || []).slice().sort().join(',');
     const capB = (state.captured?.w || []).slice().sort().join(',');
     extra += ` [SCH:${sw.promoL || 0},${sw.promoD || 0},${sw.capL || 0},${sw.capD || 0}|${sb.promoL || 0},${sb.promoD || 0},${sb.capL || 0},${sb.capD || 0}|${capW}|${capB}]`;
+  }
+  if (vDef.teleportChess && state.teleporters) {
+    const fmtTp = (s) => {
+      if (!s) return '-';
+      const ex = s.exitSq ? `${s.exitSq.r},${s.exitSq.c}` : '-';
+      if (s.activated && s.entranceSq) {
+        return `A:${s.entranceSq.r},${s.entranceSq.c}>${ex}`;
+      }
+      return `H:${ex}`;
+    };
+    extra += ` [TP:${fmtTp(state.teleporters.w)}|${fmtTp(state.teleporters.b)}]`;
   }
 
   return `${state.variant || 'standard'} ${rows} ${state.turn} ${cr} ${ep}${extra}`;
@@ -1345,6 +1394,13 @@ function getLegalMovesForSquare(state, r, c) {
     }
   }
 
+  if (vDef.teleportChess && typeof generateTeleportLegalMovesForSquare === 'function') {
+    const tpMoves = generateTeleportLegalMovesForSquare(state, r, c, legal);
+    for (const tm of tpMoves) {
+      legal.push(tm);
+    }
+  }
+
   return legal;
 }
 
@@ -1539,6 +1595,17 @@ function formatMoveSAN(prevState, move, nextState) {
     return addCheckSuffix(`${sym}@${coordToAlgebraic(move.to.r, move.to.c)}`);
   }
 
+  if (move.isTeleport && move.from && move.to) {
+    const movingCode = prevState.board[move.from.r]?.[move.from.c];
+    const type = movingCode ? getPieceType(movingCode) : 'q';
+    const def = PIECE_DEFS[type];
+    const sym = def?.symbol || type.toUpperCase();
+    const arrow = move.isTeleportSwap ? '=>' : '->';
+    return addCheckSuffix(
+      `${sym}${coordToAlgebraic(move.from.r, move.from.c)}${arrow}${coordToAlgebraic(move.to.r, move.to.c)}`
+    );
+  }
+
   if (move.castleSide === 'K') {
     return addCheckSuffix('O-O');
   }
@@ -1622,8 +1689,66 @@ function applyMove(state, move, options = {}) {
   let pieceColor = turnColor;
   let moverType;
   let capturedType = null;
+  let teleportActivatedNow = false;
+  let teleportSwappedCode = null;
+  let teleportSwapLandingSq = null;
 
-  if (move.isDrop) {
+  if (move.isTeleport && vDef.teleportChess) {
+    const movingCode = state.board[move.from.r][move.from.c];
+    pieceColor = getPieceColor(movingCode);
+    moverColor = turnColor;
+    moverType = getPieceType(movingCode);
+
+    teleportSwappedCode = state.board[move.to.r]?.[move.to.c] || null;
+    teleportSwapLandingSq = move.teleportEntranceSq
+      ? { r: move.teleportEntranceSq.r, c: move.teleportEntranceSq.c }
+      : { r: move.from.r, c: move.from.c };
+
+    next.board = executeTeleportOnBoard(next, move);
+
+    // Rule 2: First teleport permanently locks Entrance -> Exit!
+    if (!next.teleporters) next.teleporters = createInitialTeleportersMeta();
+    const tpSide = next.teleporters[pieceColor];
+    if (tpSide && !tpSide.activated) {
+      tpSide.activated = true;
+      tpSide.entranceSq = { r: move.from.r, c: move.from.c };
+      teleportActivatedNow = true;
+    }
+
+    // Rule 5: Teleporting or swapping a King or corner Rook permanently revokes castling rights!
+    const swappedType = teleportSwappedCode ? getPieceType(teleportSwappedCode) : null;
+    if (pieceColor === 'w' && (moverType === 'k' || swappedType === 'k')) {
+      next.castling.wK = false;
+      next.castling.wQ = false;
+    }
+    if (pieceColor === 'b' && (moverType === 'k' || swappedType === 'k')) {
+      next.castling.bK = false;
+      next.castling.bQ = false;
+    }
+    const tpTouches = (r, c) =>
+      (move.from.r === r && move.from.c === c) ||
+      (move.to.r === r && move.to.c === c) ||
+      Boolean(teleportSwappedCode && teleportSwapLandingSq.r === r && teleportSwapLandingSq.c === c);
+    if (tpTouches(7, 7)) next.castling.wK = false;
+    if (tpTouches(7, 0)) next.castling.wQ = false;
+    if (tpTouches(0, 7)) next.castling.bK = false;
+    if (tpTouches(0, 0)) next.castling.bQ = false;
+
+    next.enPassant = null;
+    // Rule 6: Teleporting is neither a pawn move nor a capture -> increments 50-move clock
+    next.halfMoveClock += 1;
+    if (turnColor === 'b') {
+      next.fullMoveNumber += 1;
+    }
+
+    next.lastMove = {
+      from: { ...move.from },
+      to: { ...move.to },
+      isDrop: false,
+      dropType: null,
+      isTeleport: true
+    };
+  } else if (move.isDrop) {
     moverColor = move.color || turnColor;
     pieceColor = moverColor;
     moverType = move.dropType;
@@ -1977,14 +2102,23 @@ function applyMove(state, move, options = {}) {
       rookMove: move.rookMove
         ? { from: { ...move.rookMove.from }, to: { ...move.rookMove.to } }
         : null,
-      promotion: move.promotion || null
+      promotion: move.promotion || null,
+      isTeleport: Boolean(move.isTeleport),
+      isTeleportSwap: Boolean(move.isTeleport && teleportSwappedCode),
+      teleportActivated: teleportActivatedNow,
+      teleportVia: move.teleportVia ? { r: move.teleportVia.r, c: move.teleportVia.c } : null,
+      teleportEntranceSq:
+        move.isTeleport && teleportSwapLandingSq
+          ? { r: teleportSwapLandingSq.r, c: teleportSwapLandingSq.c }
+          : null,
+      swappedCode: teleportSwappedCode || null
     })
   );
 
   return next;
 }
 
-function tryMakeMove(state, from, to, promotion = null) {
+function tryMakeMove(state, from, to, promotion = null, preferTeleport = null) {
   if (!from || !to || !inBounds(from.r, from.c) || !inBounds(to.r, to.c)) {
     return null;
   }
@@ -1993,7 +2127,13 @@ function tryMakeMove(state, from, to, promotion = null) {
   if (matching.length === 0) return null;
 
   let chosen = null;
-  if (matching[0].promotion !== null) {
+  if (matching.some((m) => m.isTeleport) && matching.some((m) => !m.isTeleport)) {
+    if (preferTeleport === true) {
+      chosen = matching.find((m) => m.isTeleport) || null;
+    } else {
+      chosen = matching.find((m) => !m.isTeleport) || null;
+    }
+  } else if (matching[0].promotion !== null) {
     const validPromos = getPromotionTypes(state);
     const wantedPromo =
       promotion && validPromos.includes(promotion)
@@ -2004,6 +2144,8 @@ function tryMakeMove(state, from, to, promotion = null) {
     if (!wantedPromo) return null;
     chosen = matching.find((m) => m.promotion === wantedPromo) || null;
   } else {
+    if (preferTeleport === true && !matching[0].isTeleport) return null;
+    if (preferTeleport === false && matching[0].isTeleport) return null;
     chosen = matching[0];
   }
 

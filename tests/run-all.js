@@ -13,6 +13,7 @@ const TESTS = [
   'test_schrodinger.js',
   'test_premove_chess.js',
   'test_laser_chess.js',
+  'test_teleport_chess.js',
   'test_bot_engine.js',
   'test_analysis_and_pgn.js',
   'test_custom_position_and_home.js',
@@ -35,6 +36,7 @@ function checkSyntaxAndAssets() {
     'css/editor.css',
     'css/analysis.css',
     'css/laser.css',
+    'css/teleport.css',
     'css/responsive.css'
   ];
   const expectedJs = [
@@ -42,6 +44,7 @@ function checkSyntaxAndAssets() {
     'js/schrodinger.js',
     'js/premove-chess.js',
     'js/laser-chess.js',
+    'js/teleport-chess.js',
     'js/engine.js',
     'js/bot-search.js',
     'js/pgn-import.js',
@@ -57,6 +60,7 @@ function checkSyntaxAndAssets() {
     'js/ui-dice.js',
     'js/ui-schrodinger.js',
     'js/ui-laser.js',
+    'js/ui-teleport.js',
     'js/ui-chat.js',
     'js/ui-panels.js',
     'js/bot-controller.js',
@@ -92,7 +96,7 @@ function checkSyntaxAndAssets() {
 console.log('=== Verifying Modular Structure, Asset Versions & JS Syntax ===');
 try {
   checkSyntaxAndAssets();
-  console.log(`PASS: 8 CSS modules + 25 JS modules validated (?v=${EXPECTED_ASSET_VERSION}), syntax clean.\n`);
+  console.log(`PASS: 9 CSS modules + 27 JS modules validated (?v=${EXPECTED_ASSET_VERSION}), syntax clean.\n`);
 } catch (err) {
   console.error(`FAIL: ${err.message}`);
   process.exit(1);

@@ -203,6 +203,17 @@ function cacheDom() {
   dom.secretRandomBtn = document.getElementById('secret-random-btn');
   dom.secretConfirmBtn = document.getElementById('secret-confirm-btn');
 
+  dom.teleportVfxLayer = document.getElementById('teleport-vfx-layer');
+  dom.teleportHud = document.getElementById('teleport-hud');
+  dom.teleportSides = document.getElementById('teleport-sides');
+  dom.teleportEventBanner = document.getElementById('teleport-event-banner');
+  dom.teleportPickBar = document.getElementById('teleport-pick-bar');
+  dom.teleportPickText = document.getElementById('teleport-pick-text');
+  dom.teleportRandomBtn = document.getElementById('teleport-random-btn');
+  dom.teleportConfirmBtn = document.getElementById('teleport-confirm-btn');
+  dom.teleportChoiceBackdrop = document.getElementById('teleport-choice-backdrop');
+  dom.teleportChoiceMenu = document.getElementById('teleport-choice-menu');
+
   dom.diceBar = document.getElementById('dice-bar');
   dom.diceAutoRollToggle = document.getElementById('dice-autoroll-toggle');
   dom.diceFeltWell = document.getElementById('dice-felt-well');
@@ -352,6 +363,21 @@ function initUI() {
     }
   });
 
+  if (dom.teleportChoiceBackdrop) {
+    dom.teleportChoiceBackdrop.addEventListener('click', () => {
+      if (typeof closeTeleportChoicePicker === 'function') closeTeleportChoicePicker();
+      renderAll();
+    });
+    dom.teleportChoiceBackdrop.addEventListener('pointerdown', (e) => {
+      if (e.button === 2) {
+        e.preventDefault();
+        if (typeof closeTeleportChoicePicker === 'function') closeTeleportChoicePicker();
+        clearSelection();
+        renderAll();
+      }
+    });
+  }
+
   // Keyboard Arrow Keys for Move History Replay (< / >) & Escape to cancel selection/premoves
   window.addEventListener('keydown', (e) => {
     if (
@@ -376,7 +402,10 @@ function initUI() {
     if (e.key === 'Escape') {
       e.preventDefault();
       hideVariantTooltip();
-      if (pendingPromotion) {
+      if (pendingTeleportChoice && typeof closeTeleportChoicePicker === 'function') {
+        closeTeleportChoicePicker();
+        renderAll();
+      } else if (pendingPromotion) {
         closePromotionPicker();
         renderAll();
       } else if (
@@ -629,6 +658,7 @@ function initUI() {
     dom.botFlipBtn.addEventListener('click', () => {
       boardFlipped = !boardFlipped;
       positionPromotionMenu();
+      if (typeof positionTeleportChoiceMenu === 'function') positionTeleportChoiceMenu();
       renderAll();
     });
   }
@@ -974,6 +1004,7 @@ function initUI() {
   const toggleBoardFlip = () => {
     boardFlipped = !boardFlipped;
     positionPromotionMenu();
+    if (typeof positionTeleportChoiceMenu === 'function') positionTeleportChoiceMenu();
     renderAll();
   };
 
@@ -1075,6 +1106,87 @@ function initUI() {
           assignSecretQueen(gameState, 'b', secretPickCol);
           secretPickCol = null;
           gameState.status = 'playing';
+          playSound('gameStart');
+          renderAll();
+        }
+      }
+    });
+  }
+
+  if (dom.teleportRandomBtn) {
+    dom.teleportRandomBtn.addEventListener('click', () => {
+      if (gameState.status !== 'teleport_pick') return;
+      teleportPickSq = {
+        r: Math.floor(Math.random() * 8),
+        c: Math.floor(Math.random() * 8)
+      };
+      if (dom.teleportConfirmBtn) dom.teleportConfirmBtn.disabled = false;
+      renderAll();
+    });
+  }
+
+  if (dom.teleportConfirmBtn) {
+    dom.teleportConfirmBtn.addEventListener('click', () => {
+      if (!teleportPickSq || gameState.status !== 'teleport_pick') return;
+      const chosenSq = { r: teleportPickSq.r, c: teleportPickSq.c };
+
+      if (net.mode === 'bot') {
+        assignTeleportExitSquare(gameState, net.myColor, chosenSq);
+        teleportPickSq = null;
+        if (!gameState.teleporters[botRuntime.botColor]?.picked && typeof pickBotTeleportExitSq === 'function') {
+          assignTeleportExitSquare(
+            gameState,
+            botRuntime.botColor,
+            pickBotTeleportExitSq(gameState, botRuntime.botColor)
+          );
+        }
+        if (gameState.teleporters.w.picked && gameState.teleporters.b.picked) {
+          gameState.status = 'playing';
+          if (gameState.historyFrames.length > 0) {
+            gameState.historyFrames[0].teleporters = cloneTeleportersMeta(gameState.teleporters);
+          }
+          playSound('gameStart');
+        }
+        renderAll();
+        scheduleBotActionIfNeeded();
+      } else if (net.mode === 'online') {
+        if (net.role === 'host') {
+          assignTeleportExitSquare(gameState, net.myColor, chosenSq);
+          teleportPickSq = null;
+          if (gameState.teleporters.w.picked && gameState.teleporters.b.picked) {
+            gameState.status = 'playing';
+            if (gameState.historyFrames.length > 0) {
+              gameState.historyFrames[0].teleporters = cloneTeleportersMeta(gameState.teleporters);
+            }
+            clockState.running = clockState.timed;
+            clockState.lastTick = Date.now();
+            clockState.lastSyncPerf = getNowPerf();
+            playSound('gameStart');
+          }
+          broadcastHostState();
+          renderAll();
+        } else if (net.role === 'guest') {
+          sendPacket(net.conn, { type: 'teleport_pick', sq: chosenSq });
+          if (gameState.teleporters && gameState.teleporters[net.myColor]) {
+            gameState.teleporters[net.myColor].picked = true;
+            gameState.teleporters[net.myColor].exitSq = chosenSq;
+          }
+          teleportPickSq = null;
+          renderAll();
+        }
+      } else {
+        const whitePicked = Boolean(gameState.teleporters?.w?.picked);
+        if (!whitePicked) {
+          assignTeleportExitSquare(gameState, 'w', chosenSq);
+          teleportPickSq = null;
+          renderAll();
+        } else {
+          assignTeleportExitSquare(gameState, 'b', chosenSq);
+          teleportPickSq = null;
+          gameState.status = 'playing';
+          if (gameState.historyFrames.length > 0) {
+            gameState.historyFrames[0].teleporters = cloneTeleportersMeta(gameState.teleporters);
+          }
           playSound('gameStart');
           renderAll();
         }
@@ -1422,6 +1534,16 @@ if (typeof module !== 'undefined' && module.exports) {
     computeCoachLaserGeometry,
     getCoachAvatarStateForSide,
     startCoachDrawClashSequence,
-    inferLaseredPieceCode
+    inferLaseredPieceCode,
+    isTeleportChessState,
+    createInitialTeleporterSideMeta,
+    createInitialTeleportersMeta,
+    cloneTeleportersMeta,
+    assignTeleportExitSquare,
+    getTeleportExitAvailability,
+    getTeleporterStatusForSide,
+    executeTeleportOnBoard,
+    generateTeleportLegalMovesForSquare,
+    pickBotTeleportExitSq
   };
 }

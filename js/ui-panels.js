@@ -375,7 +375,9 @@ function confirmLeaveOnlineMatch() {
   closeLeaveConfirmModal();
   if (
     net.mode === 'online' &&
-    (gameState.status === 'playing' || gameState.status === 'secret_pick')
+    (gameState.status === 'playing' ||
+      gameState.status === 'secret_pick' ||
+      gameState.status === 'teleport_pick')
   ) {
     sendPacket(net.conn, { type: 'resign' });
   }
@@ -383,7 +385,13 @@ function confirmLeaveOnlineMatch() {
 }
 
 function goHome(force = false) {
-  if (!force && net.mode === 'online' && (gameState.status === 'playing' || gameState.status === 'secret_pick')) {
+  if (
+    !force &&
+    net.mode === 'online' &&
+    (gameState.status === 'playing' ||
+      gameState.status === 'secret_pick' ||
+      gameState.status === 'teleport_pick')
+  ) {
     if (dom.leaveConfirmBackdrop) {
       openLeaveConfirmModal();
       return false;

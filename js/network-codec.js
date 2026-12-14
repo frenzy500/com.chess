@@ -83,7 +83,7 @@ function isValidCoordKey(str) {
 
 function sanitizeSAN(str) {
   if (typeof str !== 'string') return '';
-  return str.replace(/[^A-Za-z0-9+#=\-O@?\/ ]/g, '').slice(0, 14);
+  return str.replace(/[^A-Za-z0-9+#=\-O@?>\/ ]/g, '').slice(0, 14);
 }
 
 function sanitizeLastMoveObj(lm) {
@@ -101,7 +101,8 @@ function sanitizeLastMoveObj(lm) {
     from,
     to,
     isDrop: Boolean(lm.isDrop),
-    dropType
+    dropType,
+    isTeleport: Boolean(lm.isTeleport)
   };
 }
 
@@ -240,6 +241,7 @@ function serializeAuthoritativeState(state, tailFrameLimit = 0) {
   const isDice = variant === 'dice';
   const isSch = variant === 'schrodinger';
   const isLaser = variant === 'laser';
+  const isTeleport = variant === 'teleport';
 
   return {
     variant,
@@ -278,6 +280,7 @@ function serializeAuthoritativeState(state, tailFrameLimit = 0) {
     dice: isDice ? cloneDiceState(state.dice) : null,
     schrodinger: isSch ? cloneSchrodingerMeta(state.schrodinger) : null,
     laser: isLaser ? cloneLaserMeta(state.laser) : null,
+    teleporters: isTeleport && state.teleporters ? cloneTeleportersMeta(state.teleporters) : null,
     historyFrames: framesToSend.map((f) => {
       const out = {
         board: f.board,
@@ -293,6 +296,7 @@ function serializeAuthoritativeState(state, tailFrameLimit = 0) {
       if (isDice && f.dice) out.dice = cloneDiceState(f.dice);
       if (isSch && f.schrodinger) out.schrodinger = cloneSchrodingerMeta(f.schrodinger);
       if (isLaser && f.laser) out.laser = cloneLaserMeta(f.laser);
+      if (isTeleport && f.teleporters) out.teleporters = cloneTeleportersMeta(f.teleporters);
       return out;
     })
   };
@@ -493,7 +497,7 @@ function serializeStateForPeer(state, peerColor) {
 
   if (!vDef.fogOfWar || state.status !== 'playing') {
     const auth = serializeAuthoritativeState(state, state.status === 'playing' ? 3 : 0);
-    if (vDef.secretQueen && auth.secretQueens) {
+    if (vDef.secretQueen && auth.secretQueens && (state.status === 'playing' || state.status === 'secret_pick')) {
       const oppColor = peerColor === 'w' ? 'b' : 'w';
       if (auth.secretQueens[oppColor] && !auth.secretQueens[oppColor].revealed) {
         auth.secretQueens = {
@@ -504,6 +508,28 @@ function serializeStateForPeer(state, peerColor) {
             picked: Boolean(auth.secretQueens[oppColor].picked)
           }
         };
+      }
+    }
+    // Network-level Teleport Chess anti-cheat: strip opponent's unactivated secret Exit Square over the wire!
+    if (vDef.teleportChess && auth.teleporters && (state.status === 'playing' || state.status === 'teleport_pick')) {
+      const oppColor = peerColor === 'w' ? 'b' : 'w';
+      const maskTp = (tp) => {
+        if (!tp || !tp[oppColor] || tp[oppColor].activated) return tp;
+        return {
+          ...tp,
+          [oppColor]: {
+            exitSq: null,
+            entranceSq: null,
+            activated: false,
+            picked: Boolean(tp[oppColor].picked)
+          }
+        };
+      };
+      auth.teleporters = maskTp(auth.teleporters);
+      if (Array.isArray(auth.historyFrames)) {
+        auth.historyFrames = auth.historyFrames.map((f) =>
+          f.teleporters ? { ...f, teleporters: maskTp(f.teleporters) } : f
+        );
       }
     }
     return auth;
@@ -576,6 +602,7 @@ function validateAndHydrateState(raw) {
 
   const allowedStatuses = [
     'secret_pick',
+    'teleport_pick',
     'playing',
     'checkmate',
     'king_captured',
@@ -653,6 +680,26 @@ function validateAndHydrateState(raw) {
     };
   };
 
+  const cleanTeleportersObj = (tp) => {
+    if (!tp || typeof tp !== 'object') return createInitialTeleportersMeta();
+    const cleanSide = (s) => {
+      if (!s || typeof s !== 'object') return createInitialTeleporterSideMeta();
+      const exitSq = isValidCoordObj(s.exitSq) ? { r: s.exitSq.r, c: s.exitSq.c } : null;
+      const entranceSq = isValidCoordObj(s.entranceSq) ? { r: s.entranceSq.r, c: s.entranceSq.c } : null;
+      const activated = Boolean(s.activated && exitSq && entranceSq);
+      return {
+        exitSq,
+        entranceSq: activated ? entranceSq : null,
+        activated,
+        picked: Boolean(s.picked || exitSq)
+      };
+    };
+    return {
+      w: cleanSide(tp.w),
+      b: cleanSide(tp.b)
+    };
+  };
+
   const isFogMasked = Boolean(raw.fogMasked && cleanVariant === 'fog' && raw.status === 'playing');
   const isPremoveMasked = Boolean(
     raw.premoveMasked && cleanVariant === 'premove' && raw.status === 'playing'
@@ -704,6 +751,7 @@ function validateAndHydrateState(raw) {
         dice: cleanVariant === 'dice' ? cleanDiceObj(f.dice) : null,
         schrodinger: cleanVariant === 'schrodinger' ? cleanSchrodingerObj(f.schrodinger) : null,
         laser: cleanVariant === 'laser' ? cloneLaserMeta(f.laser) || createInitialLaserMeta() : null,
+        teleporters: cleanVariant === 'teleport' ? cleanTeleportersObj(f.teleporters) : null,
         fogVisible:
           isFogMasked && Array.isArray(f.fogVisible)
             ? f.fogVisible.slice(0, 64).filter(isValidCoordKey)
@@ -791,6 +839,21 @@ function validateAndHydrateState(raw) {
                           ? { r: f.meta.laserGrade.badgeSq.r, c: f.meta.laserGrade.badgeSq.c }
                           : null
                       }
+                    : null,
+                isTeleport: Boolean(f.meta.isTeleport),
+                isTeleportSwap: Boolean(f.meta.isTeleportSwap),
+                teleportActivated: Boolean(f.meta.teleportActivated),
+                teleportVia: isValidCoordObj(f.meta.teleportVia)
+                  ? { r: f.meta.teleportVia.r, c: f.meta.teleportVia.c }
+                  : null,
+                teleportEntranceSq: isValidCoordObj(f.meta.teleportEntranceSq)
+                  ? { r: f.meta.teleportEntranceSq.r, c: f.meta.teleportEntranceSq.c }
+                  : null,
+                swappedCode:
+                  typeof f.meta.swappedCode === 'string' &&
+                  (f.meta.swappedCode[0] === 'w' || f.meta.swappedCode[0] === 'b') &&
+                  Object.prototype.hasOwnProperty.call(PIECE_DEFS, f.meta.swappedCode.slice(1))
+                    ? f.meta.swappedCode
                     : null
               }
             : null
@@ -851,7 +914,8 @@ function validateAndHydrateState(raw) {
     secretQueens: cleanSecretQueens,
     dice: cleanVariant === 'dice' ? cleanDiceObj(raw.dice) : null,
     schrodinger: cleanVariant === 'schrodinger' ? cleanSchrodingerObj(raw.schrodinger) : null,
-    laser: cleanVariant === 'laser' ? cloneLaserMeta(raw.laser) || createInitialLaserMeta() : null
+    laser: cleanVariant === 'laser' ? cloneLaserMeta(raw.laser) || createInitialLaserMeta() : null,
+    teleporters: cleanVariant === 'teleport' ? cleanTeleportersObj(raw.teleporters) : null
   };
 
   if (hydrated.historyFrames.length === 0) {

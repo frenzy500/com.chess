@@ -70,6 +70,7 @@ function toggleRightClickArrowOrMark(originSq, targetSq) {
 
 function handlePocketPointerDown(e, sideColor, dropType) {
   if (dom.promoBackdrop && !dom.promoBackdrop.classList.contains('hidden')) return;
+  if (pendingTeleportChoice) return;
   if (e.button === 2) {
     e.preventDefault();
     cancelAllPremoves();
@@ -128,6 +129,7 @@ function handlePocketPointerDown(e, sideColor, dropType) {
 
 function handleBoardPointerDown(e) {
   if (dom.promoBackdrop && !dom.promoBackdrop.classList.contains('hidden')) return;
+  if (pendingTeleportChoice) return;
 
   const sq = clientPointToSquare(e.clientX, e.clientY);
   if (!sq) return;
@@ -225,6 +227,18 @@ function handleBoardPointerDown(e) {
       secretPickCol = sq.c;
       if (dom.secretConfirmBtn) dom.secretConfirmBtn.disabled = false;
       renderBoard();
+    }
+    return;
+  }
+
+  if (gameState.status === 'teleport_pick') {
+    const alreadyPicked =
+      (net.mode === 'online' || net.mode === 'bot') &&
+      Boolean(gameState.teleporters?.[net.myColor]?.picked);
+    if (!alreadyPicked) {
+      teleportPickSq = { r: sq.r, c: sq.c };
+      if (dom.teleportConfirmBtn) dom.teleportConfirmBtn.disabled = false;
+      renderAll();
     }
     return;
   }
