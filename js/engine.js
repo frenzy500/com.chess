@@ -1481,6 +1481,11 @@ function hasInsufficientMaterial(stateOrBoard) {
   const board = isState ? stateOrBoard.board : stateOrBoard;
   const vDef = isState ? getVariantDef(stateOrBoard) : VARIANT_DEFS.standard;
 
+  // In Premove Chess, even K vs K can end in a blind King capture — never draw by insufficient material!
+  if (isState && vDef.premoveChess) {
+    return false;
+  }
+
   if (isState && vDef.allowDrops) {
     if ((stateOrBoard.pockets?.w?.length || 0) > 0 || (stateOrBoard.pockets?.b?.length || 0) > 0) {
       return false;

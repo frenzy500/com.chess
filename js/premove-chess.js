@@ -556,9 +556,6 @@ function applyPremoveChessMove(state, move) {
     } else if (next.halfMoveClock >= 100) {
       next.status = 'draw_50';
       next.winner = null;
-    } else if (hasInsufficientMaterial(next)) {
-      next.status = 'draw_material';
-      next.winner = null;
     }
   }
 

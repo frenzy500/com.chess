@@ -291,7 +291,7 @@ console.log('=== Testing Premove Chess Rules, Edge Cases, Networking & UI ===\n'
   assert.strictEqual(sN.board[5][2], 'wn');
   assert.strictEqual(sN.moveHistory[2], 'Nc3');
 
-  // Insufficient material: ONLY K vs K draws; K+N vs K and K+B vs K continue playing!
+  // Insufficient material: Premove Chess NEVER draws by insufficient material (even K vs K can capture a King!)
   let sKN = makeCustom({ a1: 'wk', c3: 'wn', h8: 'bk', b5: 'bp' }, 'w');
   sKN = engine.tryMakeMove(sKN, sq('c3'), sq('b5')); // captures last black pawn -> K+N vs K
   assert.strictEqual(sKN.status, 'playing', 'K+N vs K is NOT a draw in Premove Chess');
@@ -300,10 +300,10 @@ console.log('=== Testing Premove Chess Rules, Edge Cases, Networking & UI ===\n'
   sKB = engine.tryMakeMove(sKB, sq('c3'), sq('d4')); // K+B vs K
   assert.strictEqual(sKB.status, 'playing', 'K+B vs K is NOT a draw in Premove Chess');
 
-  // Valid custom board with 1 wk, 1 bk, 1 bn -> wk captures bn leaving K vs K
+  // Valid custom board with 1 wk, 1 bk, 1 bn -> wk captures bn leaving K vs K -> STILL PLAYING (no draw_material!)
   let sKK = makeCustom({ a1: 'wk', b2: 'bn', h8: 'bk' }, 'w');
   sKK = engine.tryMakeMove(sKK, sq('a1'), sq('b2'));
-  assert.strictEqual(sKK.status, 'draw_material', 'K vs K triggers automatic insufficient material draw');
+  assert.strictEqual(sKK.status, 'playing', 'K vs K must NOT draw by insufficient material in Premove Chess');
 
   // Threefold repetition via repeated fizzles (and confirms 0-legal-moves auto-pass works!)
   let sRep = makeCustom({ a1: 'wk', a2: 'wp', h8: 'bk', h7: 'bp' }, 'w');
