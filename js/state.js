@@ -98,8 +98,13 @@ const net = {
   drawOfferedBy: null,    // 'w' | 'b' | null
   pendingOptimisticPly: null,
   hostStateSeq: 0,
+  hostAckedStateSeq: 0,
+  hostAckRetryTimer: null,
+  hostAckRetryCount: 0,
   lastAppliedStateSeq: 0,
   guestLaserWatchdogTimer: null,
+  guestWakeCheckTimer: null,
+  lastZombieProbeAt: 0,
   msgTimestamps: [],
   txSeq: 0,
   rxPktIds: new Set(),

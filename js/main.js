@@ -1252,21 +1252,8 @@ function initUI() {
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && net.mode === 'online') {
-        if (net.peer && net.peer.disconnected && !net.peer.destroyed) {
-          try { net.peer.reconnect(); } catch (_) {}
-        }
-        if (!isLogicalConnOpen(net.conn)) {
-          if (
-            net.role === 'guest' &&
-            (gameState.status === 'playing' || gameState.status === 'secret_pick')
-          ) {
-            attemptGuestReconnect();
-          }
-        } else {
-          sendPacket(net.conn, { type: 'ping', t: Date.now() });
-          if (net.role === 'host') {
-            broadcastHostState();
-          }
+        if (typeof handleOnlineVisibilityResume === 'function') {
+          handleOnlineVisibilityResume(false);
         }
       }
     });
@@ -1274,13 +1261,10 @@ function initUI() {
 
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('online', () => {
-      if (net.peer && net.peer.disconnected && !net.peer.destroyed) {
+      if (net.mode === 'online' && typeof handleOnlineVisibilityResume === 'function') {
+        handleOnlineVisibilityResume(true);
+      } else if (net.peer && net.peer.disconnected && !net.peer.destroyed) {
         try { net.peer.reconnect(); } catch (_) {}
-      }
-      if (net.mode === 'online') {
-        if (net.role === 'guest' && !isLogicalConnOpen(net.conn)) {
-          attemptGuestReconnect();
-        }
       }
     });
   }

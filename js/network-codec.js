@@ -50,6 +50,7 @@ function allowIncomingPacket(data) {
       data.type === 'match_start' ||
       data.type === 'sync_state' ||
       data.type === 'sync_request' ||
+      data.type === 'state_ack' ||
       data.type === 'room_locked')
   ) {
     return true;
@@ -227,9 +228,21 @@ function getLiveClockMs(color) {
   return Math.max(0, base - elapsed);
 }
 
-function serializeAuthoritativeState(state) {
+function serializeAuthoritativeState(state, tailFrameLimit = 0) {
+  const rawFrames = Array.isArray(state.historyFrames) ? state.historyFrames : [];
+  const framesToSend =
+    tailFrameLimit > 0 && rawFrames.length > tailFrameLimit
+      ? rawFrames.slice(-tailFrameLimit)
+      : rawFrames;
+  const variant = state.variant || 'standard';
+  const isZh = variant === 'crazyhouse';
+  const isSq = variant === 'secret';
+  const isDice = variant === 'dice';
+  const isSch = variant === 'schrodinger';
+  const isLaser = variant === 'laser';
+
   return {
-    variant: state.variant || 'standard',
+    variant,
     board: state.board,
     turn: state.turn,
     castling: state.castling,
@@ -242,9 +255,9 @@ function serializeAuthoritativeState(state) {
     lastMove: state.lastMove,
     moveHistory: state.moveHistory,
     captured: state.captured,
-    pockets: state.pockets || { w: [], b: [] },
-    promoted: state.promoted || [],
-    secretQueens: state.secretQueens
+    pockets: isZh ? state.pockets || { w: [], b: [] } : { w: [], b: [] },
+    promoted: isZh ? state.promoted || [] : [],
+    secretQueens: isSq && state.secretQueens
       ? {
           w: state.secretQueens.w
             ? {
@@ -262,23 +275,26 @@ function serializeAuthoritativeState(state) {
             : null
         }
       : null,
-    dice: cloneDiceState(state.dice),
-    schrodinger: cloneSchrodingerMeta(state.schrodinger),
-    laser: cloneLaserMeta(state.laser),
-    historyFrames: (state.historyFrames || []).map((f) => ({
-      board: f.board,
-      turn: f.turn,
-      castling: f.castling ? { ...f.castling } : null,
-      inCheck: Boolean(f.inCheck),
-      lastMove: f.lastMove,
-      captured: f.captured,
-      pockets: f.pockets,
-      secretQueens: f.secretQueens || null,
-      dice: cloneDiceState(f.dice),
-      schrodinger: cloneSchrodingerMeta(f.schrodinger),
-      laser: cloneLaserMeta(f.laser),
-      meta: f.meta || null
-    }))
+    dice: isDice ? cloneDiceState(state.dice) : null,
+    schrodinger: isSch ? cloneSchrodingerMeta(state.schrodinger) : null,
+    laser: isLaser ? cloneLaserMeta(state.laser) : null,
+    historyFrames: framesToSend.map((f) => {
+      const out = {
+        board: f.board,
+        turn: f.turn,
+        castling: f.castling ? { ...f.castling } : null,
+        inCheck: Boolean(f.inCheck),
+        lastMove: f.lastMove,
+        captured: f.captured,
+        meta: f.meta || null
+      };
+      if (isZh) out.pockets = f.pockets;
+      if (isSq && f.secretQueens) out.secretQueens = f.secretQueens;
+      if (isDice && f.dice) out.dice = cloneDiceState(f.dice);
+      if (isSch && f.schrodinger) out.schrodinger = cloneSchrodingerMeta(f.schrodinger);
+      if (isLaser && f.laser) out.laser = cloneLaserMeta(f.laser);
+      return out;
+    })
   };
 }
 
@@ -392,7 +408,7 @@ function serializeStateForPeer(state, peerColor) {
           ? state.historyFrames
           : [makeHistoryFrame(state, null)];
       const revealedRaw = rawFrames.length > 1 ? rawFrames.slice(0, -1) : rawFrames.slice();
-      const tailRevealed = revealedRaw.length > 15 ? revealedRaw.slice(-15) : revealedRaw;
+      const tailRevealed = revealedRaw.length > 2 ? revealedRaw.slice(-2) : revealedRaw;
       const maskedFrames = tailRevealed.map((f) => ({
         board: f.board,
         turn: f.turn,
@@ -466,10 +482,7 @@ function serializeStateForPeer(state, peerColor) {
       };
     }
 
-    const auth = serializeAuthoritativeState(state);
-    if (state.status === 'playing' && Array.isArray(auth.historyFrames) && auth.historyFrames.length > 8) {
-      auth.historyFrames = auth.historyFrames.slice(-8);
-    }
+    const auth = serializeAuthoritativeState(state, state.status === 'playing' ? 3 : 0);
     auth.historyFrames = (auth.historyFrames || []).map((f) => ({
       ...f,
       meta: sanitizePremoveFrameMetaForPeer(f.meta, peerColor)
@@ -479,10 +492,7 @@ function serializeStateForPeer(state, peerColor) {
   }
 
   if (!vDef.fogOfWar || state.status !== 'playing') {
-    const auth = serializeAuthoritativeState(state);
-    if (state.status === 'playing' && Array.isArray(auth.historyFrames) && auth.historyFrames.length > 8) {
-      auth.historyFrames = auth.historyFrames.slice(-8);
-    }
+    const auth = serializeAuthoritativeState(state, state.status === 'playing' ? 3 : 0);
     if (vDef.secretQueen && auth.secretQueens) {
       const oppColor = peerColor === 'w' ? 'b' : 'w';
       if (auth.secretQueens[oppColor] && !auth.secretQueens[oppColor].revealed) {
@@ -504,7 +514,7 @@ function serializeStateForPeer(state, peerColor) {
     Array.isArray(state.historyFrames) && state.historyFrames.length > 0
       ? state.historyFrames
       : [makeHistoryFrame(state, null)];
-  const tailRawFrames = rawFrames.length > 16 ? rawFrames.slice(-16) : rawFrames;
+  const tailRawFrames = rawFrames.length > 3 ? rawFrames.slice(-3) : rawFrames;
   const maskedFrames = tailRawFrames.map((f, idx) =>
     maskFrameForFogPeer(
       state,

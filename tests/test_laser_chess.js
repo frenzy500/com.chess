@@ -793,9 +793,10 @@ async function runRuntimeIntegrationTests() {
   guest.__syncPkt = sentByHost[sentByHost.length - 1];
   guest.__set(`handleGuestIncomingData(globalThis.__syncPkt);`);
   assert.strictEqual(guest.__get('premoveQueue.length'), 0, 'Legal queued premove executed upon settlement');
-  assert.strictEqual(guest.__guestOutbox.length, 1, 'Guest sent queued premove request to Host');
-  assert.strictEqual(guest.__guestOutbox[0].type, 'move_request');
-  assert.deepStrictEqual(guest.__guestOutbox[0].to, { r: 3, c: 4 });
+  const stepAMoves = guest.__guestOutbox.filter((p) => p.type === 'move_request');
+  assert.strictEqual(stepAMoves.length, 1, 'Guest sent queued premove request to Host');
+  assert.deepStrictEqual(stepAMoves[0].to, { r: 3, c: 4 });
+  assert(guest.__guestOutbox.some((p) => p.type === 'state_ack'), 'Guest sent state_ack upon receiving sync_state');
 
   // Step B: Now test premove CANCELLATION when a laser removes the target piece!
   // Put White Queen on d1 -> d5 (blunder, benchmark 1), Guest queues premove exd5 (capturing d5 Queen).
@@ -854,7 +855,8 @@ async function runRuntimeIntegrationTests() {
     'Guest preserves laseredPieceCode across P2P serialization & hydration'
   );
   assert.strictEqual(guest.__get('premoveQueue.length'), 0, 'Illegal premove canceled cleanly');
-  assert.strictEqual(guest.__guestOutbox.length, 0, 'No illegal move sent after target vanished');
+  const stepBMoves = guest.__guestOutbox.filter((p) => p.type === 'move_request');
+  assert.strictEqual(stepBMoves.length, 0, 'No illegal move sent after target vanished');
   assert.strictEqual(guest.__get('gameState.turn'), 'b', 'Black turn starts normally after premove cancel');
 
   // Step C: Checkmate bypasses Stockfish grading and fires NO laser!
@@ -1013,9 +1015,9 @@ async function runRuntimeIntegrationTests() {
   guest.__syncPkt = healedByReq;
   guest.__set(`handleGuestIncomingData(globalThis.__syncPkt);`);
   assert.strictEqual(guest.__get('premoveQueue.length'), 0, 'Stranded premove executed immediately upon self-heal');
-  assert.strictEqual(guest.__guestOutbox.length, 1, 'Guest sent move_request for stranded premove');
-  assert.strictEqual(guest.__guestOutbox[0].type, 'move_request');
-  assert.deepStrictEqual(guest.__guestOutbox[0].to, { r: 3, c: 4 });
+  const stepEMoves = guest.__guestOutbox.filter((p) => p.type === 'move_request');
+  assert.strictEqual(stepEMoves.length, 1, 'Guest sent move_request for stranded premove');
+  assert.deepStrictEqual(stepEMoves[0].to, { r: 3, c: 4 });
   guest.__set(`clearGuestLaserWatchdog();`);
 }
 

@@ -2,17 +2,43 @@
 'use strict';
 
 function hasActiveSignalingSocket(peer = net.peer) {
-  return Boolean(
-    peer &&
-      !peer.destroyed &&
-      !peer.disconnected &&
-      peer.socket &&
-      typeof peer.socket.send === 'function'
-  );
+  if (
+    !peer ||
+    peer.destroyed ||
+    peer.disconnected ||
+    !peer.socket ||
+    typeof peer.socket.send !== 'function'
+  ) {
+    return false;
+  }
+  const rawWs = peer.socket._socket;
+  if (rawWs && typeof rawWs.readyState === 'number' && rawWs.readyState !== 1) {
+    return false;
+  }
+  return true;
+}
+
+function isDataChannelHealthy(conn = net.conn) {
+  if (!conn || !conn.open) return false;
+  const dc = conn.dataChannel;
+  if (dc && typeof dc.readyState === 'string' && dc.readyState !== 'open') {
+    return false;
+  }
+  const pc = conn.peerConnection;
+  if (
+    pc &&
+    typeof pc.iceConnectionState === 'string' &&
+    (pc.iceConnectionState === 'failed' ||
+      pc.iceConnectionState === 'closed' ||
+      pc.iceConnectionState === 'disconnected')
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function isLogicalConnOpen(conn = net.conn) {
-  if (conn && conn.open) return true;
+  if (isDataChannelHealthy(conn)) return true;
   if (net.relayOpen && hasActiveSignalingSocket(net.peer)) return true;
   if (net.bcOpen && net.bcChannel) return true;
   return false;
@@ -22,7 +48,7 @@ function sendRawSignalingEnvelope(dstPeerId, envelopeObj, peer = net.peer) {
   if (!dstPeerId || !hasActiveSignalingSocket(peer)) return false;
   try {
     const serialized = JSON.stringify(envelopeObj);
-    if (serialized.length <= 7000) {
+    if (serialized.length <= 5000) {
       peer.socket.send({
         type: 'CANDIDATE',
         dst: dstPeerId,
@@ -38,7 +64,7 @@ function sendRawSignalingEnvelope(dstPeerId, envelopeObj, peer = net.peer) {
       });
     } else {
       const chunkId = net.localClientId + '_c' + ++net.txSeq;
-      const chunkSize = 6500;
+      const chunkSize = 4500;
       const total = Math.ceil(serialized.length / chunkSize);
       for (let idx = 0; idx < total; idx++) {
         const part = JSON.stringify({
@@ -49,19 +75,30 @@ function sendRawSignalingEnvelope(dstPeerId, envelopeObj, peer = net.peer) {
           total,
           chunk: serialized.slice(idx * chunkSize, (idx + 1) * chunkSize)
         });
-        peer.socket.send({
-          type: 'CANDIDATE',
-          dst: dstPeerId,
-          payload: {
-            candidate: {
-              candidate: part,
-              sdpMid: '0',
-              sdpMLineIndex: 0
-            },
-            type: 'data',
-            connectionId: '__chess_relay__'
-          }
-        });
+        const emitChunk = () => {
+          if (!hasActiveSignalingSocket(peer)) return;
+          try {
+            peer.socket.send({
+              type: 'CANDIDATE',
+              dst: dstPeerId,
+              payload: {
+                candidate: {
+                  candidate: part,
+                  sdpMid: '0',
+                  sdpMLineIndex: 0
+                },
+                type: 'data',
+                connectionId: '__chess_relay__'
+              }
+            });
+          } catch (_) {}
+        };
+        // Pace multi-chunk bursts (e.g. post-game full replay) so 0.peerjs.com never drops chunks!
+        if (idx === 0 || typeof setTimeout !== 'function') {
+          emitChunk();
+        } else {
+          setTimeout(emitChunk, idx * 20);
+        }
       }
     }
     return true;
@@ -133,7 +170,7 @@ function sendPacket(conn, payload) {
   const pktId = net.localClientId + ':' + ++net.txSeq;
   const taggedPayload = { ...payload, _pktId: pktId };
 
-  if (conn && conn.open) {
+  if (isDataChannelHealthy(conn)) {
     try {
       conn.send(taggedPayload);
     } catch (_) {}

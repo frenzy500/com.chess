@@ -75,20 +75,67 @@ function tickClocksUIAndAuthority() {
   renderClockBoxesOnly();
 }
 
-function broadcastHostState() {
+function clearHostSyncRetry() {
+  if (net.hostAckRetryTimer) {
+    clearTimeout(net.hostAckRetryTimer);
+    net.hostAckRetryTimer = null;
+  }
+  net.hostAckRetryCount = 0;
+}
+
+function scheduleHostSyncRetry() {
+  if (net.hostAckRetryTimer) {
+    clearTimeout(net.hostAckRetryTimer);
+    net.hostAckRetryTimer = null;
+  }
+  if (net.role !== 'host' || net.mode !== 'online') return;
+  const targetSeq = net.hostStateSeq;
+  if (targetSeq <= 0 || net.hostAckedStateSeq >= targetSeq) return;
+  if (net.hostAckRetryCount >= 4) return;
+
+  const delays = [1200, 1800, 2600, 3600];
+  const waitMs = delays[Math.min(net.hostAckRetryCount, delays.length - 1)];
+  net.hostAckRetryTimer = setTimeout(() => {
+    net.hostAckRetryTimer = null;
+    if (net.role !== 'host' || net.mode !== 'online') return;
+    if (net.hostAckedStateSeq >= targetSeq || net.hostStateSeq !== targetSeq) return;
+    if (!isLogicalConnOpen(net.conn)) return;
+    net.hostAckRetryCount += 1;
+    broadcastHostState(true);
+  }, waitMs);
+  if (net.hostAckRetryTimer && typeof net.hostAckRetryTimer.unref === 'function') {
+    net.hostAckRetryTimer.unref();
+  }
+}
+
+function broadcastHostState(isRetry = false) {
   if (net.role !== 'host' || !isLogicalConnOpen(net.conn)) return;
   const guestColor = net.myColor === 'w' ? 'b' : 'w';
+  if (!isRetry) {
+    net.hostStateSeq += 1;
+    net.hostAckRetryCount = 0;
+  }
   sendPacket(net.conn, {
     type: 'sync_state',
     yourColor: guestColor,
     matchId: net.currentMatchId,
-    stateSeq: ++net.hostStateSeq,
+    stateSeq: net.hostStateSeq,
     state: serializeStateForPeer(gameState, guestColor),
     clock: serializeClockPayload(),
     drawOfferedBy: net.drawOfferedBy,
     hostName: net.myName,
     guestName: net.peerName
   });
+  if (net.mode === 'online') {
+    scheduleHostSyncRetry();
+  }
+}
+
+function clearGuestWakeCheckTimer() {
+  if (net.guestWakeCheckTimer) {
+    clearTimeout(net.guestWakeCheckTimer);
+    net.guestWakeCheckTimer = null;
+  }
 }
 
 function clearGuestLaserWatchdog() {
@@ -151,6 +198,8 @@ function startNewMatchAsHost(isRematch = false) {
 
   net.currentMatchId = 'm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
   net.hostStateSeq = 0;
+  net.hostAckedStateSeq = 0;
+  clearHostSyncRetry();
   net.lastAppliedStateSeq = 0;
   net.myRematchWanted = false;
   net.peerRematchWanted = false;
@@ -195,9 +244,21 @@ function startNewMatchAsHost(isRematch = false) {
   if (!isRematch) scrollBoardIntoViewOnMobile();
 }
 
+function recordHostAckFromGuest(data) {
+  if (net.mode !== 'online' || net.role !== 'host') return;
+  if (data.matchId && net.currentMatchId && data.matchId !== net.currentMatchId) return;
+  if (typeof data.stateSeq === 'number' && data.stateSeq > net.hostAckedStateSeq) {
+    net.hostAckedStateSeq = data.stateSeq;
+    if (net.hostAckedStateSeq >= net.hostStateSeq) {
+      clearHostSyncRetry();
+    }
+  }
+}
+
 function maybeResyncBehindGuest(data) {
   if (net.mode !== 'online' || net.role !== 'host') return;
   if (data.matchId && net.currentMatchId && data.matchId !== net.currentMatchId) return;
+  recordHostAckFromGuest(data);
   const hostPhase = gameState?.laser?.phase || 'idle';
   const guestBehind =
     (typeof data.stateSeq === 'number' && data.stateSeq < net.hostStateSeq) ||
@@ -215,7 +276,23 @@ function handleHostIncomingData(data) {
   const guestColor = net.myColor === 'w' ? 'b' : 'w';
 
   lastHeartbeatReceived = Date.now();
+  if (data.type === 'state_ack') {
+    if (opponentDisconnected) {
+      opponentDisconnected = false;
+      clearOpponentDisconnectGraceTimer();
+      showTransientFeedback('Opponent reconnected!');
+      renderAll();
+    }
+    recordHostAckFromGuest(data);
+    return;
+  }
   if (data.type === 'ping') {
+    if (opponentDisconnected) {
+      opponentDisconnected = false;
+      clearOpponentDisconnectGraceTimer();
+      showTransientFeedback('Opponent reconnected!');
+      renderAll();
+    }
     sendPacket(net.conn, { type: 'pong', t: data.t });
     maybeResyncBehindGuest(data);
     return;
@@ -485,12 +562,30 @@ function clearGuestJoinTimers() {
   }
 }
 
+function sendGuestStateAck(seq = net.lastAppliedStateSeq) {
+  if (net.role !== 'guest' || !isLogicalConnOpen(net.conn)) return;
+  if (typeof seq !== 'number' || seq <= 0) return;
+  sendPacket(net.conn, {
+    type: 'state_ack',
+    matchId: net.currentMatchId,
+    stateSeq: seq
+  });
+}
+
 function handleGuestIncomingData(data) {
   if (!allowIncomingPacket(data)) return;
   if (typeof data !== 'object' || data === null || Array.isArray(data)) return;
 
   lastHeartbeatReceived = Date.now();
+  guestReconnectAttempts = 0;
+  clearGuestWakeCheckTimer();
   if (data.type === 'ping') {
+    if (opponentDisconnected) {
+      opponentDisconnected = false;
+      clearOpponentDisconnectGraceTimer();
+      showTransientFeedback('Reconnected to game!');
+      renderAll();
+    }
     sendPacket(net.conn, {
       type: 'pong',
       t: data.t,
@@ -573,6 +668,7 @@ function handleGuestIncomingData(data) {
     viewPly = gameState.moveHistory.length;
 
     setGameFeedback('');
+    sendGuestStateAck(net.lastAppliedStateSeq);
     playSound('gameStart');
     renderAll();
     if (!wasAlreadyOnline) {
@@ -582,6 +678,11 @@ function handleGuestIncomingData(data) {
       scrollBoardIntoViewOnMobile();
     }
   } else if (data.type === 'sync_state') {
+    if (opponentDisconnected) {
+      opponentDisconnected = false;
+      clearOpponentDisconnectGraceTimer();
+      showTransientFeedback('Reconnected to game!');
+    }
     // Reject stale out-of-order sync_state packets from slower secondary transports (e.g., chunked WSS relay
     // delivering an older 'grading'/'revealing' Laser phase AFTER the settled 'idle' packet already arrived!)
     if (
@@ -591,6 +692,7 @@ function handleGuestIncomingData(data) {
       (!data.matchId || !net.currentMatchId || data.matchId === net.currentMatchId) &&
       data.stateSeq <= net.lastAppliedStateSeq
     ) {
+      sendGuestStateAck(net.lastAppliedStateSeq);
       return;
     }
 
@@ -604,6 +706,7 @@ function handleGuestIncomingData(data) {
       } else {
         net.lastAppliedStateSeq = Math.max(net.lastAppliedStateSeq, data.stateSeq);
       }
+      sendGuestStateAck(net.lastAppliedStateSeq);
     }
 
     // If Guest was still in 'joining' mode and received sync_state first, complete the join transition!
@@ -817,7 +920,9 @@ function handleGuestIncomingData(data) {
 
 function cleanupNetworkSession() {
   stopHeartbeat();
+  clearHostSyncRetry();
   clearGuestLaserWatchdog();
+  clearGuestWakeCheckTimer();
   clearOpponentDisconnectGraceTimer();
   if (typeof stopLaserEngineWork === 'function') {
     stopLaserEngineWork();
@@ -885,7 +990,9 @@ function cleanupNetworkSession() {
   net.drawOfferedBy = null;
   net.pendingOptimisticPly = null;
   net.hostStateSeq = 0;
+  net.hostAckedStateSeq = 0;
   net.lastAppliedStateSeq = 0;
+  net.lastZombieProbeAt = 0;
   net.msgTimestamps = [];
   net.rxPktIds.clear();
   net.relayChunks.clear();
@@ -906,6 +1013,35 @@ function cleanupNetworkSession() {
   renderChatUI();
 }
 
+function buildGuestHeartbeatPing() {
+  return {
+    type: 'ping',
+    t: Date.now(),
+    matchId: net.currentMatchId,
+    stateSeq: net.lastAppliedStateSeq,
+    ply: gameState.moveHistory.length,
+    laserPhase: gameState?.laser?.phase || 'idle'
+  };
+}
+
+function bounceHostSignalingSocket() {
+  if (net.role !== 'host' || !net.peer || net.peer.destroyed) return;
+  try {
+    if (net.peer.disconnected) {
+      net.peer.reconnect();
+    } else if (typeof net.peer.disconnect === 'function') {
+      net.peer.disconnect();
+      setTimeout(() => {
+        if (net.peer && !net.peer.destroyed && net.peer.disconnected) {
+          try {
+            net.peer.reconnect();
+          } catch (_) {}
+        }
+      }, 250);
+    }
+  } catch (_) {}
+}
+
 function runHeartbeatTick() {
   if (net.peer && !net.peer.destroyed) {
     if (net.peer.disconnected) {
@@ -920,25 +1056,31 @@ function runHeartbeatTick() {
   }
   if (isLogicalConnOpen(net.conn)) {
     if (net.role === 'guest') {
-      sendPacket(net.conn, {
-        type: 'ping',
-        t: Date.now(),
-        matchId: net.currentMatchId,
-        stateSeq: net.lastAppliedStateSeq,
-        ply: gameState.moveHistory.length,
-        laserPhase: gameState?.laser?.phase || 'idle'
-      });
+      sendPacket(net.conn, buildGuestHeartbeatPing());
     } else {
       sendPacket(net.conn, { type: 'ping', t: Date.now() });
     }
   }
-  if (
-    net.mode === 'online' &&
-    (gameState.status === 'playing' || gameState.status === 'secret_pick') &&
-    !opponentDisconnected &&
-    Date.now() - lastHeartbeatReceived > 25000
-  ) {
-    handleTransientDisconnect();
+
+  const isMatchActive = gameState.status === 'playing' || gameState.status === 'secret_pick';
+  if (net.mode === 'online' && isMatchActive) {
+    const now = Date.now();
+    const silenceMs = now - lastHeartbeatReceived;
+
+    // Proactive Zombie-Socket Recovery (8s silence):
+    // Mobile NAT/WebSocket often stays silently half-open for 60-120s while conn.open/relayOpen still read true!
+    if (silenceMs > 8000 && now - net.lastZombieProbeAt > 6500) {
+      net.lastZombieProbeAt = now;
+      if (net.role === 'guest') {
+        attemptGuestReconnect(true);
+      } else if (net.role === 'host') {
+        bounceHostSignalingSocket();
+      }
+    }
+
+    if (!opponentDisconnected && silenceMs > 20000) {
+      handleTransientDisconnect();
+    }
   }
 }
 
@@ -955,7 +1097,7 @@ function startHeartbeat() {
   ) {
     try {
       const blob = new Blob(
-        ['var t=setInterval(function(){postMessage("tick");},3000);onmessage=function(e){if(e.data==="stop")clearInterval(t);};'],
+        ['var t=setInterval(function(){postMessage("tick");},2000);onmessage=function(e){if(e.data==="stop")clearInterval(t);};'],
         { type: 'application/javascript' }
       );
       const url = URL.createObjectURL(blob);
@@ -967,7 +1109,7 @@ function startHeartbeat() {
       heartbeatWorker = null;
     }
   }
-  heartbeatInterval = setInterval(runHeartbeatTick, 3000);
+  heartbeatInterval = setInterval(runHeartbeatTick, 2000);
 }
 
 function stopHeartbeat() {
@@ -1033,21 +1175,45 @@ function handleTransientDisconnect() {
   }
 
   if (net.role === 'guest') {
-    attemptGuestReconnect();
+    attemptGuestReconnect(true);
   }
 }
 
-function attemptGuestReconnect() {
+function attemptGuestReconnect(force = false) {
   if (net.role !== 'guest' || !net.roomCode || net.mode !== 'online') return;
-  if (guestReconnectAttempts >= 20) return;
-  if (guestReconnectTimer) return;
+  if (guestReconnectAttempts >= 25) return;
+  if (guestReconnectTimer) {
+    if (!force) return;
+    clearTimeout(guestReconnectTimer);
+    guestReconnectTimer = null;
+  }
 
   guestReconnectAttempts++;
+  const delayMs = force ? 150 : 1600;
   guestReconnectTimer = setTimeout(() => {
     guestReconnectTimer = null;
-    if (net.role !== 'guest' || net.mode !== 'online' || isLogicalConnOpen(net.conn)) return;
+    if (net.role !== 'guest' || net.mode !== 'online') return;
+    if (!force && isLogicalConnOpen(net.conn)) return;
+
+    // On forced zombie-socket recovery, tear down the half-open Peer/WebSocket & DataChannel so we get a fresh socket!
+    if (force) {
+      net.relayOpen = false;
+      if (net.conn) {
+        try {
+          net.conn.close();
+        } catch (_) {}
+        net.conn = null;
+      }
+      if (net.peer && !net.peer.destroyed) {
+        try {
+          net.peer.destroy();
+        } catch (_) {}
+        net.peer = null;
+      }
+    }
 
     if (!net.peer || net.peer.destroyed) {
+      if (typeof Peer === 'undefined') return;
       const guestPeerId =
         PEER_ID_PREFIX + net.roomCode + '-g-' + Math.random().toString(36).slice(2, 8);
       const peer = new Peer(guestPeerId, { config: PEER_ICE_CONFIG });
@@ -1055,7 +1221,8 @@ function attemptGuestReconnect() {
       setupPeerRelayHook(peer);
       setupBroadcastChannelForRoom(net.roomCode, peer);
       peer.on('open', () => {
-        if (net.peer !== peer || net.mode !== 'online' || isLogicalConnOpen(net.conn)) return;
+        if (net.peer !== peer || net.mode !== 'online') return;
+        if (!force && isLogicalConnOpen(net.conn)) return;
         connectToHostForReconnect(peer);
       });
       peer.on('disconnected', () => {
@@ -1075,7 +1242,74 @@ function attemptGuestReconnect() {
     }
 
     connectToHostForReconnect(net.peer);
-  }, 1800);
+  }, delayMs);
+  if (guestReconnectTimer && typeof guestReconnectTimer.unref === 'function') {
+    guestReconnectTimer.unref();
+  }
+}
+
+function handleOnlineVisibilityResume(isNetworkSwitch = false) {
+  if (net.mode !== 'online') return;
+  const isMatchActive = gameState.status === 'playing' || gameState.status === 'secret_pick';
+
+  if (net.role === 'host') {
+    if (isNetworkSwitch) {
+      bounceHostSignalingSocket();
+    } else if (net.peer && net.peer.disconnected && !net.peer.destroyed) {
+      try {
+        net.peer.reconnect();
+      } catch (_) {}
+    }
+    if (isLogicalConnOpen(net.conn)) {
+      sendPacket(net.conn, { type: 'ping', t: Date.now() });
+      broadcastHostState();
+    }
+    return;
+  }
+
+  if (net.role === 'guest') {
+    // Switching Wi-Fi <-> Cellular invalidates the old IP/NAT bindings immediately -> force fresh socket!
+    if (isNetworkSwitch && isMatchActive) {
+      attemptGuestReconnect(true);
+      return;
+    }
+
+    if (net.peer && net.peer.disconnected && !net.peer.destroyed) {
+      try {
+        net.peer.reconnect();
+      } catch (_) {}
+    }
+
+    if (!isLogicalConnOpen(net.conn)) {
+      if (isMatchActive) attemptGuestReconnect(true);
+      return;
+    }
+
+    // Send enriched ping + explicit sync_request immediately on phone wake; if Host doesn't reply in 2.5s, force reconnect!
+    const beforeHb = lastHeartbeatReceived;
+    sendPacket(net.conn, buildGuestHeartbeatPing());
+    sendPacket(net.conn, {
+      type: 'sync_request',
+      matchId: net.currentMatchId,
+      stateSeq: net.lastAppliedStateSeq,
+      ply: gameState.moveHistory.length,
+      laserPhase: gameState?.laser?.phase || 'idle'
+    });
+
+    if (isMatchActive) {
+      clearGuestWakeCheckTimer();
+      net.guestWakeCheckTimer = setTimeout(() => {
+        net.guestWakeCheckTimer = null;
+        if (net.mode !== 'online' || net.role !== 'guest') return;
+        if (lastHeartbeatReceived === beforeHb) {
+          attemptGuestReconnect(true);
+        }
+      }, 2500);
+      if (net.guestWakeCheckTimer && typeof net.guestWakeCheckTimer.unref === 'function') {
+        net.guestWakeCheckTimer.unref();
+      }
+    }
+  }
 }
 
 function connectToHostForReconnect(peer) {

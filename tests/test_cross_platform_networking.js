@@ -33,6 +33,8 @@ console.log('   PASS: Unthrottled Web Worker heartbeat & signaling keepalive ver
 console.log('4. Simulating Same-PC / Strict-NAT scenario where WebRTC DataChannel COMPLETELY FAILS...');
 
 const signalingSockets = new Map();
+let dropNextSyncPacketsFromHost = 0;
+const deadZombiePeerIds = new Set();
 
 function createBlockedWebRtcBrowserTab(name) {
   const elements = new Map();
@@ -94,9 +96,21 @@ function createBlockedWebRtcBrowserTab(name) {
         _wsOpen: () => true,
         _sendHeartbeat: () => {},
         send: (msg) => {
+          // Simulate a silent half-open zombie socket (packets silently vanish in both directions!)
+          if (deadZombiePeerIds.has(this.id) || deadZombiePeerIds.has(msg.dst)) {
+            return;
+          }
+          if (
+            dropNextSyncPacketsFromHost > 0 &&
+            msg?.payload?.candidate?.candidate &&
+            String(msg.payload.candidate.candidate).includes('"sync_state"')
+          ) {
+            dropNextSyncPacketsFromHost--;
+            return;
+          }
           setImmediate(() => {
             const targetPeer = signalingSockets.get(msg.dst);
-            if (targetPeer && !targetPeer.destroyed) {
+            if (targetPeer && !targetPeer.destroyed && !deadZombiePeerIds.has(targetPeer.id)) {
               targetPeer._handleMessage({
                 type: msg.type,
                 src: this.id,
@@ -177,7 +191,7 @@ function createBlockedWebRtcBrowserTab(name) {
   sandbox.window.document = sandbox.document;
   runAppInContext(
     sandbox,
-    ';globalThis.__testHook = { createGameRoom, joinGameRoom, getNet: () => net, getGameState: () => gameState, makeMove: (from, to) => submitPlayerMove(from, to, null, false) };'
+    ';globalThis.__testHook = { createGameRoom, joinGameRoom, getNet: () => net, getGameState: () => gameState, makeMove: (from, to) => submitPlayerMove(from, to, null, false), runHeartbeatTick, setLastHeartbeat: (ts) => { lastHeartbeatReceived = ts; }, serializeForPeer: (st, col) => serializeStateForPeer(st, col), createInitialState, tryMakeMove };'
   );
   sandbox.document.getElementById('player-name-input').value = name;
   return sandbox.__testHook;
@@ -217,6 +231,84 @@ function createBlockedWebRtcBrowserTab(name) {
   assert.strictEqual(host.getGameState().board[3][4], 'bp', 'Host board shows Black pawn on e5');
 
   console.log('   PASS: Full match start & bidirectional moves succeeded with WebRTC 100% blocked!');
+
+  // 4B. Dropped Move Auto-Retry via state_ack (Heals in ~1.2s instead of stalling!)
+  console.log('4B. Simulating dropped Host sync_state packet -> verifying automatic state_ack retry...');
+  assert.strictEqual(
+    host.getNet().hostAckedStateSeq,
+    host.getNet().hostStateSeq,
+    'Healthy moves are immediately ACKed by Guest via state_ack'
+  );
+  dropNextSyncPacketsFromHost = 1;
+  host.makeMove({ r: 7, c: 6 }, { r: 5, c: 5 }); // 2. Nf3 (FIRST sync_state is dropped!)
+  await new Promise((r) => setTimeout(r, 80));
+  assert.strictEqual(guest.getGameState().moveHistory.length, 2, 'First sync_state was dropped in transit');
+  assert(
+    host.getNet().hostAckedStateSeq < host.getNet().hostStateSeq,
+    'Host detects unacknowledged stateSeq and arms fast retry timer'
+  );
+  // Wait for 1.2s Host ACK retry -> Guest receives 2. Nf3 automatically!
+  await new Promise((r) => setTimeout(r, 1400));
+  assert.strictEqual(guest.getGameState().moveHistory.length, 3, 'Guest received 2. Nf3 automatically via 1.2s ACK retry');
+  assert.strictEqual(guest.getGameState().board[5][5], 'wn', 'Guest board shows White Knight on f3');
+  assert.strictEqual(
+    host.getNet().hostAckedStateSeq,
+    host.getNet().hostStateSeq,
+    'Guest ACKed retry and stopped further retransmissions'
+  );
+  console.log('   PASS: Dropped move packet healed automatically in ~1.2s via state_ack retry!');
+
+  // 4C. Half-Open Mobile Zombie Socket Recovery (stale relayOpen=true, yet silently dead!)
+  console.log('4C. Simulating silently half-open mobile zombie socket -> verifying 8s forced recovery...');
+  const oldGuestPeerId = guest.getNet().peer.id;
+  deadZombiePeerIds.add(oldGuestPeerId); // Packets on old socket silently blackhole while relayOpen stays true!
+  assert.strictEqual(guest.getNet().relayOpen, true, 'Zombie socket still falsely reports relayOpen = true');
+
+  // Guest replies on dead socket? No, Host moves after Guest moves or Guest is waiting on Host's move:
+  // First let Guest send 2... Nc6 AFTER clearing dead? Actually simulate Guest waking up while blackholed!
+  guest.setLastHeartbeat(Date.now() - 10000); // 10s silence on zombie socket
+  guest.runHeartbeatTick(); // Should trigger attemptGuestReconnect(true) despite stale relayOpen=true!
+  await new Promise((r) => setTimeout(r, 300));
+  assert.notStrictEqual(
+    guest.getNet().peer.id,
+    oldGuestPeerId,
+    'Proactive zombie detector tore down dead Peer and created a fresh socket!'
+  );
+  // Now Guest plays 2... Nc6 on the freshly healed connection and Host receives it cleanly!
+  guest.makeMove({ r: 0, c: 1 }, { r: 2, c: 2 });
+  await new Promise((r) => setTimeout(r, 80));
+  assert.strictEqual(host.getGameState().moveHistory.length, 4, 'Host received 2... Nc6 immediately after zombie-socket recovery!');
+  assert.strictEqual(host.getGameState().board[2][2], 'bn', 'Host board shows Black Knight on c6');
+  console.log('   PASS: Half-open mobile zombie socket detected & healed automatically!');
+
+  // 4D. Compact Live sync_state Payload Size (Must stay < 5000 bytes -> ZERO chunking during live play!)
+  console.log('4D. Verifying compact live sync_state payload stays under single-frame 5000B limit...');
+  let longState = host.createInitialState('laser');
+  const seqMoves = [
+    [{ r: 6, c: 4 }, { r: 4, c: 4 }],
+    [{ r: 1, c: 4 }, { r: 3, c: 4 }],
+    [{ r: 7, c: 6 }, { r: 5, c: 5 }],
+    [{ r: 0, c: 1 }, { r: 2, c: 2 }],
+    [{ r: 7, c: 5 }, { r: 4, c: 2 }],
+    [{ r: 0, c: 5 }, { r: 3, c: 2 }],
+    [{ r: 6, c: 3 }, { r: 5, c: 3 }],
+    [{ r: 1, c: 3 }, { r: 2, c: 3 }],
+    [{ r: 7, c: 1 }, { r: 5, c: 2 }],
+    [{ r: 0, c: 6 }, { r: 2, c: 5 }]
+  ];
+  for (const [f, t] of seqMoves) {
+    longState = host.tryMakeMove(longState, f, t, null);
+  }
+  const wirePayload = JSON.stringify({
+    type: 'sync_state',
+    stateSeq: 42,
+    state: host.serializeForPeer(longState, 'b')
+  });
+  assert(
+    wirePayload.length < 5000,
+    `Live Laser Chess sync_state must fit in 1 unchunked frame (<5000B), got ${wirePayload.length} bytes`
+  );
+  console.log(`   PASS: Live Laser Chess sync_state is only ${wirePayload.length} bytes (1 unchunked frame)!`);
 
   // 5. Verify Static Security
   console.log('5. Checking Static Security & innerHTML prohibition...');
