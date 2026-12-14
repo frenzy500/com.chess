@@ -49,6 +49,7 @@ function allowIncomingPacket(data) {
       data.type === 'hello' ||
       data.type === 'match_start' ||
       data.type === 'sync_state' ||
+      data.type === 'sync_request' ||
       data.type === 'room_locked')
   ) {
     return true;

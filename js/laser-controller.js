@@ -1,7 +1,7 @@
 /* Laser Chess Max-Strength Stockfish 19 Grading, Clock Freeze & Laser Animation Controller */
 'use strict';
 
-const LASER_ASSET_QUERY = '?v=20261210b';
+const LASER_ASSET_QUERY = '?v=20261214a';
 const LASER_REVEAL_DELAY_MS = 450;
 const LASER_SAFE_REVEAL_MS = 650;
 const LASER_MISSED_KING_REVEAL_MS = 1650;
@@ -584,20 +584,30 @@ function beginLaserMoveResolution(prevState, postMoveState, move, options = {}) 
   if (isHostOnline) broadcastHostState();
   renderAll();
 
-  return gradeLaserMoveWithStockfish(prevState, postMoveState, move, moverColor).then((gradeResult) => {
-    if (seq !== laserRuntime.seqId) return null;
+  return gradeLaserMoveWithStockfish(prevState, postMoveState, move, moverColor)
+    .catch(() => ({
+      classification: 'good',
+      label: 'Good',
+      tier: getLaserTier('good'),
+      epLoss: 0.03,
+      evalBeforeCp: 0,
+      evalAfterCp: 0,
+      bestUci: null
+    }))
+    .then((gradeResult) => {
+      if (seq !== laserRuntime.seqId) return null;
 
-    laserRuntime.lastOppEpLoss = Number.isFinite(gradeResult?.epLoss) ? gradeResult.epLoss : 0;
-    const event = computeLaserResolutionEvent(prevState, postMoveState, move, moverColor, gradeResult);
+      laserRuntime.lastOppEpLoss = Number.isFinite(gradeResult?.epLoss) ? gradeResult.epLoss : 0;
+      const event = computeLaserResolutionEvent(prevState, postMoveState, move, moverColor, gradeResult);
 
-    return runLaserVisualSequence(gradingState, event, {
-      seq,
-      wasAtLive,
-      isHostOnline,
-      revealMs: options.instant ? 0 : event.lasered ? LASER_REVEAL_DELAY_MS : LASER_SAFE_REVEAL_MS,
-      beamMs: options.instant ? 0 : LASER_BEAM_DURATION_MS
+      return runLaserVisualSequence(gradingState, event, {
+        seq,
+        wasAtLive,
+        isHostOnline,
+        revealMs: options.instant ? 0 : event.lasered ? LASER_REVEAL_DELAY_MS : LASER_SAFE_REVEAL_MS,
+        beamMs: options.instant ? 0 : LASER_BEAM_DURATION_MS
+      });
     });
-  });
 }
 
 function runLaserVisualSequence(baseState, event, cfg) {

@@ -661,7 +661,11 @@ async function runRuntimeIntegrationTests() {
       Promise,
       Error,
       performance: { now: () => Date.now() },
-      setTimeout,
+      setTimeout: (fn, ms) => {
+        const id = setTimeout(fn, ms);
+        if (id.unref) id.unref();
+        return id;
+      },
       clearTimeout,
       setInterval: (fn, ms) => {
         const id = setInterval(fn, ms);
@@ -863,6 +867,141 @@ async function runRuntimeIntegrationTests() {
   assert.strictEqual(host.__get('gameState.status'), 'checkmate');
   assert.strictEqual(host.__get('gameState.winner'), 'w');
   assert.strictEqual(host.__get('gameState.board[0][0]'), 'wr', 'Checkmating Rook is NOT lasered');
+
+  // Step D: Out-of-order dual-transport sync_state protection (stale 'revealing' arriving AFTER 'idle' MUST be rejected!)
+  host.__set(`
+    gameState = createInitialState('laser');
+    viewPly = 0;
+    net.hostStateSeq = 10;
+    laserRuntime.customGrader = () => Promise.resolve({ classification: 'best', label: 'Best', tier: 1, epLoss: 0 });
+  `);
+  guest.__set(`
+    gameState = createInitialState('laser');
+    viewPly = 0;
+    net.lastAppliedStateSeq = 10;
+    premoveQueue = [];
+    clearGuestLaserWatchdog();
+  `);
+  sentByHost.length = 0;
+  guest.__guestOutbox = [];
+
+  // Run a non-instant move on Host (with short 15ms revealMs) so Host emits grading -> revealing -> idle with monotonic stateSeq
+  const pOutOfOrder = host.__get(`
+    (function() {
+      const m = getLegalMovesForSquare(gameState, 6, 4).find(x => x.to.r === 4 && x.to.c === 4); // e2-e4
+      const prev = cloneState(gameState);
+      const post = applyMove(gameState, m);
+      return beginLaserMoveResolution(prev, post, m, { instant: false });
+    })()
+  `);
+  // Wait for Host's reveal timer (650ms) to finish settling so sentByHost has [grading, revealing, idle]
+  await pOutOfOrder;
+
+  const gradingPkt = sentByHost.find((p) => p.type === 'sync_state' && p.state?.laser?.phase === 'grading');
+  const revealPkt = sentByHost.find((p) => p.type === 'sync_state' && p.state?.laser?.phase === 'revealing');
+  const idlePkt = sentByHost.find((p) => p.type === 'sync_state' && p.state?.laser?.phase === 'idle');
+  assert(gradingPkt && revealPkt && idlePkt, 'Host emitted grading, revealing, and idle sync_state packets');
+  assert(
+    gradingPkt.stateSeq < revealPkt.stateSeq && revealPkt.stateSeq < idlePkt.stateSeq,
+    'Host stateSeq strictly increases across grading -> revealing -> idle'
+  );
+
+  // Deliver settled 'idle' FIRST (fast WebRTC), then deliver stale 'revealing' SECOND (slow chunked WSS relay)!
+  guest.__syncPkt = idlePkt;
+  guest.__set(`handleGuestIncomingData(globalThis.__syncPkt);`);
+  assert.strictEqual(guest.__get('gameState.laser.phase'), 'idle', 'Guest settled to idle');
+  assert.strictEqual(guest.__get('canPlayerMovePiece("b")'), true, 'Guest can move live on Black turn');
+  assert.strictEqual(guest.__get('canUsePremoveMode()'), false, 'Guest is NOT stuck in premove mode');
+
+  guest.__syncPkt = revealPkt;
+  guest.__set(`handleGuestIncomingData(globalThis.__syncPkt);`);
+  assert.strictEqual(
+    guest.__get('gameState.laser.phase'),
+    'idle',
+    'Stale out-of-order revealing packet MUST NOT overwrite settled idle state!'
+  );
+  assert.strictEqual(
+    guest.__get('canPlayerMovePiece("b")'),
+    true,
+    'Guest retains live move control after stale packet rejection'
+  );
+
+  // Step E: Dropped 'idle' settlement self-heals via sync_request AND heartbeat ping/pong, firing stranded premove!
+  // Simulate exact screenshot bug: Guest received 'revealing' (Best) and queued premove e7->e5, while 'idle' was dropped.
+  guest.__set(`
+    gameState = createInitialState('laser');
+    viewPly = 0;
+    net.lastAppliedStateSeq = 10;
+    premoveQueue = [];
+    clearGuestLaserWatchdog();
+  `);
+  guest.__guestOutbox = [];
+  guest.__syncPkt = revealPkt;
+  guest.__set(`handleGuestIncomingData(globalThis.__syncPkt);`);
+  assert.strictEqual(guest.__get('gameState.laser.phase'), 'revealing', 'Guest stuck in revealing after idle dropped');
+  assert.strictEqual(guest.__get('canPlayerMovePiece("b")'), false, 'Guest blocked from live move while stuck');
+  assert.strictEqual(guest.__get('canUsePremoveMode()'), true, 'Guest forced into premove mode while stuck');
+  assert(guest.__get('net.guestLaserWatchdogTimer !== null'), 'Guest armed Laser desync watchdog timer');
+
+  // Guest queues premove e7->e5 while stuck in revealing
+  guest.__set(`
+    premoveQueue.push({
+      isDrop: false,
+      from: { r: 1, c: 4 },
+      to: { r: 3, c: 4 },
+      promotion: null
+    });
+  `);
+
+  // 1) Verify Host self-heals when Guest sends heartbeat 'ping' reporting stale revealing phase
+  sentByHost.length = 0;
+  host.__incomingPkt = {
+    type: 'ping',
+    t: Date.now(),
+    matchId: 'm_laser_test',
+    stateSeq: guest.__get('net.lastAppliedStateSeq'),
+    ply: guest.__get('gameState.moveHistory.length'),
+    laserPhase: guest.__get('gameState.laser.phase')
+  };
+  host.__set(`handleHostIncomingData(globalThis.__incomingPkt);`);
+  const healedByPing = sentByHost.find((p) => p.type === 'sync_state' && p.state?.laser?.phase === 'idle');
+  assert(healedByPing, 'Host immediately broadcasts authoritative idle state on desynced Guest ping');
+
+  // 2) Verify Host ALSO self-heals on Guest heartbeat 'pong' reporting stale revealing phase
+  sentByHost.length = 0;
+  host.__incomingPkt = {
+    type: 'pong',
+    t: Date.now(),
+    matchId: 'm_laser_test',
+    stateSeq: guest.__get('net.lastAppliedStateSeq'),
+    ply: guest.__get('gameState.moveHistory.length'),
+    laserPhase: guest.__get('gameState.laser.phase')
+  };
+  host.__set(`handleHostIncomingData(globalThis.__incomingPkt);`);
+  const healedByPong = sentByHost.find((p) => p.type === 'sync_state' && p.state?.laser?.phase === 'idle');
+  assert(healedByPong, 'Host immediately broadcasts authoritative idle state on desynced Guest pong');
+
+  // 3) Verify Host ALSO self-heals on explicit Guest 'sync_request' from watchdog
+  sentByHost.length = 0;
+  host.__incomingPkt = {
+    type: 'sync_request',
+    matchId: 'm_laser_test',
+    stateSeq: guest.__get('net.lastAppliedStateSeq'),
+    ply: guest.__get('gameState.moveHistory.length'),
+    laserPhase: guest.__get('gameState.laser.phase')
+  };
+  host.__set(`handleHostIncomingData(globalThis.__incomingPkt);`);
+  const healedByReq = sentByHost.find((p) => p.type === 'sync_state' && p.state?.laser?.phase === 'idle');
+  assert(healedByReq, 'Host immediately broadcasts authoritative idle state on Guest sync_request');
+
+  // Deliver healed idle state to Guest -> Guest exits revealing, clears watchdog, AND executes stranded premove e7->e5!
+  guest.__syncPkt = healedByReq;
+  guest.__set(`handleGuestIncomingData(globalThis.__syncPkt);`);
+  assert.strictEqual(guest.__get('premoveQueue.length'), 0, 'Stranded premove executed immediately upon self-heal');
+  assert.strictEqual(guest.__guestOutbox.length, 1, 'Guest sent move_request for stranded premove');
+  assert.strictEqual(guest.__guestOutbox[0].type, 'move_request');
+  assert.deepStrictEqual(guest.__guestOutbox[0].to, { r: 3, c: 4 });
+  guest.__set(`clearGuestLaserWatchdog();`);
 }
 
 runRuntimeIntegrationTests()

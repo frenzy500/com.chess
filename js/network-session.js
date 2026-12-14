@@ -82,12 +82,59 @@ function broadcastHostState() {
     type: 'sync_state',
     yourColor: guestColor,
     matchId: net.currentMatchId,
+    stateSeq: ++net.hostStateSeq,
     state: serializeStateForPeer(gameState, guestColor),
     clock: serializeClockPayload(),
     drawOfferedBy: net.drawOfferedBy,
     hostName: net.myName,
     guestName: net.peerName
   });
+}
+
+function clearGuestLaserWatchdog() {
+  if (net.guestLaserWatchdogTimer) {
+    clearTimeout(net.guestLaserWatchdogTimer);
+    net.guestLaserWatchdogTimer = null;
+  }
+}
+
+function syncGuestLaserWatchdog() {
+  clearGuestLaserWatchdog();
+  if (net.mode !== 'online' || net.role !== 'guest') return;
+  if (!getVariantDef(gameState).laserChess) return;
+  const phase = gameState?.laser?.phase || 'idle';
+  if (phase === 'idle') return;
+
+  const isMissedKing = gameState?.laser?.lastEvent?.reason === 'missed_king_capture';
+  const waitMs =
+    phase === 'grading'
+      ? 5000
+      : phase === 'revealing'
+        ? isMissedKing
+          ? 2800
+          : 2200
+        : 1800;
+
+  net.guestLaserWatchdogTimer = setTimeout(() => {
+    net.guestLaserWatchdogTimer = null;
+    if (net.mode !== 'online' || net.role !== 'guest' || opponentDisconnected) return;
+    const curPhase = gameState?.laser?.phase || 'idle';
+    if (curPhase === 'idle') return;
+    if (isLogicalConnOpen(net.conn)) {
+      sendPacket(net.conn, {
+        type: 'sync_request',
+        matchId: net.currentMatchId,
+        stateSeq: net.lastAppliedStateSeq,
+        ply: gameState.moveHistory.length,
+        laserPhase: curPhase
+      });
+    }
+    // Keep retrying periodically until Host settles us back to 'idle'
+    net.guestLaserWatchdogTimer = setTimeout(() => {
+      net.guestLaserWatchdogTimer = null;
+      syncGuestLaserWatchdog();
+    }, 1500);
+  }, waitMs);
 }
 
 function startNewMatchAsHost(isRematch = false) {
@@ -103,6 +150,8 @@ function startNewMatchAsHost(isRematch = false) {
   }
 
   net.currentMatchId = 'm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+  net.hostStateSeq = 0;
+  net.lastAppliedStateSeq = 0;
   net.myRematchWanted = false;
   net.peerRematchWanted = false;
   net.drawOfferedBy = null;
@@ -140,6 +189,19 @@ function startNewMatchAsHost(isRematch = false) {
   if (!isRematch) scrollBoardIntoViewOnMobile();
 }
 
+function maybeResyncBehindGuest(data) {
+  if (net.mode !== 'online' || net.role !== 'host') return;
+  if (data.matchId && net.currentMatchId && data.matchId !== net.currentMatchId) return;
+  const hostPhase = gameState?.laser?.phase || 'idle';
+  const guestBehind =
+    (typeof data.stateSeq === 'number' && data.stateSeq < net.hostStateSeq) ||
+    (Number.isInteger(data.ply) && data.ply !== gameState.moveHistory.length) ||
+    (typeof data.laserPhase === 'string' && data.laserPhase !== hostPhase);
+  if (guestBehind) {
+    broadcastHostState();
+  }
+}
+
 function handleHostIncomingData(data) {
   if (!allowIncomingPacket(data)) return;
   if (typeof data !== 'object' || data === null || Array.isArray(data)) return;
@@ -149,6 +211,13 @@ function handleHostIncomingData(data) {
   lastHeartbeatReceived = Date.now();
   if (data.type === 'ping') {
     sendPacket(net.conn, { type: 'pong', t: data.t });
+    maybeResyncBehindGuest(data);
+    return;
+  }
+  if (data.type === 'sync_request') {
+    if (net.mode === 'online') {
+      broadcastHostState();
+    }
     return;
   }
   if (data.type === 'pong') {
@@ -158,6 +227,7 @@ function handleHostIncomingData(data) {
       showTransientFeedback('Opponent reconnected!');
       renderAll();
     }
+    maybeResyncBehindGuest(data);
     return;
   }
 
@@ -415,7 +485,14 @@ function handleGuestIncomingData(data) {
 
   lastHeartbeatReceived = Date.now();
   if (data.type === 'ping') {
-    sendPacket(net.conn, { type: 'pong', t: data.t });
+    sendPacket(net.conn, {
+      type: 'pong',
+      t: data.t,
+      matchId: net.currentMatchId,
+      stateSeq: net.lastAppliedStateSeq,
+      ply: gameState.moveHistory.length,
+      laserPhase: gameState?.laser?.phase || 'idle'
+    });
     return;
   }
   if (data.type === 'pong') {
@@ -458,6 +535,8 @@ function handleGuestIncomingData(data) {
 
     const wasAlreadyOnline = net.mode === 'online';
     net.currentMatchId = typeof data.matchId === 'string' ? data.matchId : 'm_' + Date.now();
+    net.lastAppliedStateSeq = typeof data.stateSeq === 'number' && data.stateSeq > 0 ? data.stateSeq : 0;
+    clearGuestLaserWatchdog();
     net.mode = 'online';
     net.myColor = data.yourColor;
     net.peerName = sanitizePlayerName(data.hostName || 'Host');
@@ -491,8 +570,29 @@ function handleGuestIncomingData(data) {
       scrollBoardIntoViewOnMobile();
     }
   } else if (data.type === 'sync_state') {
+    // Reject stale out-of-order sync_state packets from slower secondary transports (e.g., chunked WSS relay
+    // delivering an older 'grading'/'revealing' Laser phase AFTER the settled 'idle' packet already arrived!)
+    if (
+      net.mode === 'online' &&
+      typeof data.stateSeq === 'number' &&
+      data.stateSeq > 0 &&
+      (!data.matchId || !net.currentMatchId || data.matchId === net.currentMatchId) &&
+      data.stateSeq <= net.lastAppliedStateSeq
+    ) {
+      return;
+    }
+
     const hydrated = validateAndHydrateState(data.state);
     if (!hydrated) return;
+
+    if (typeof data.stateSeq === 'number' && data.stateSeq > 0) {
+      if (data.matchId && net.currentMatchId && data.matchId !== net.currentMatchId) {
+        net.currentMatchId = data.matchId;
+        net.lastAppliedStateSeq = data.stateSeq;
+      } else {
+        net.lastAppliedStateSeq = Math.max(net.lastAppliedStateSeq, data.stateSeq);
+      }
+    }
 
     // If Guest was still in 'joining' mode and received sync_state first, complete the join transition!
     const wasJoining = net.mode === 'joining';
@@ -557,8 +657,18 @@ function handleGuestIncomingData(data) {
     ) {
       net.pendingOptimisticPly = null;
       drag.justDroppedMove = false;
+      const prevLaserPhaseEcho = prevState?.laser?.phase || 'idle';
+      const nextLaserPhaseEcho = hydrated?.laser?.phase || 'idle';
       gameState = hydrated;
       if (wasAtLive) viewPly = newMoveCount;
+      if (getVariantDef(gameState).laserChess && prevLaserPhaseEcho !== nextLaserPhaseEcho) {
+        if (nextLaserPhaseEcho === 'revealing' && typeof playLaserGradeAudio === 'function') {
+          playLaserGradeAudio(gameState.laser?.lastEvent);
+        } else if (nextLaserPhaseEcho === 'lasering') {
+          playSound('laserFire');
+        }
+      }
+      syncGuestLaserWatchdog();
       reconcileInteractionAfterTurnChange();
       renderAll();
       return;
@@ -573,6 +683,7 @@ function handleGuestIncomingData(data) {
       if (prevStatus === 'playing' && gameState.status !== 'playing') {
         playSound('gameEnd');
       }
+      syncGuestLaserWatchdog();
       reconcileInteractionAfterTurnChange();
       renderAll();
       return;
@@ -619,12 +730,22 @@ function handleGuestIncomingData(data) {
       }
       drag.justDroppedMove = false;
       playMoveFeedbackSound(prevState, gameState, moverWasMe);
+      if (getVariantDef(gameState).laserChess) {
+        const nextLaserPhaseNew = gameState?.laser?.phase || 'idle';
+        if (nextLaserPhaseNew === 'revealing' && typeof playLaserGradeAudio === 'function') {
+          playLaserGradeAudio(gameState.laser?.lastEvent);
+        } else if (nextLaserPhaseNew === 'lasering') {
+          playSound('laserFire');
+        }
+      }
+      syncGuestLaserWatchdog();
       reconcileInteractionAfterTurnChange();
       renderAll();
       return;
     }
 
     // 4. Same move count (name update, dice roll sync, Laser Chess grade/laser/settlement, draw, resign, timeout)
+    syncGuestLaserWatchdog();
     const prevLaserPhase = prevState?.laser?.phase || 'idle';
     const nextLaserPhase = gameState?.laser?.phase || 'idle';
     if (!wasJoining && getVariantDef(gameState).laserChess && prevLaserPhase !== nextLaserPhase) {
@@ -641,6 +762,16 @@ function handleGuestIncomingData(data) {
       }
       renderAll();
       return;
+    }
+
+    // Safety net: if Laser settled to 'idle' on our turn and a premove is still waiting, execute/reconcile it now!
+    if (
+      gameState.status === 'playing' &&
+      gameState.turn === net.myColor &&
+      premoveQueue.length > 0 &&
+      !(typeof isLaserResolvingNow === 'function' && isLaserResolvingNow())
+    ) {
+      reconcileInteractionAfterTurnChange();
     }
 
     const diceJustRolled = Boolean(
@@ -674,6 +805,7 @@ function handleGuestIncomingData(data) {
 
 function cleanupNetworkSession() {
   stopHeartbeat();
+  clearGuestLaserWatchdog();
   clearOpponentDisconnectGraceTimer();
   if (typeof stopLaserEngineWork === 'function') {
     stopLaserEngineWork();
@@ -740,6 +872,8 @@ function cleanupNetworkSession() {
   net.peerRematchWanted = false;
   net.drawOfferedBy = null;
   net.pendingOptimisticPly = null;
+  net.hostStateSeq = 0;
+  net.lastAppliedStateSeq = 0;
   net.msgTimestamps = [];
   net.rxPktIds.clear();
   net.relayChunks.clear();
@@ -773,7 +907,18 @@ function runHeartbeatTick() {
     }
   }
   if (isLogicalConnOpen(net.conn)) {
-    sendPacket(net.conn, { type: 'ping', t: Date.now() });
+    if (net.role === 'guest') {
+      sendPacket(net.conn, {
+        type: 'ping',
+        t: Date.now(),
+        matchId: net.currentMatchId,
+        stateSeq: net.lastAppliedStateSeq,
+        ply: gameState.moveHistory.length,
+        laserPhase: gameState?.laser?.phase || 'idle'
+      });
+    } else {
+      sendPacket(net.conn, { type: 'ping', t: Date.now() });
+    }
   }
   if (
     net.mode === 'online' &&

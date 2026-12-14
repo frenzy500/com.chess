@@ -168,6 +168,7 @@ function sendCurrentMatchStartPacket() {
   sendPacket(net.conn, {
     type: 'match_start',
     matchId: net.currentMatchId,
+    stateSeq: ++net.hostStateSeq,
     yourColor: guestColor,
     hostName: net.myName,
     guestName: net.peerName,

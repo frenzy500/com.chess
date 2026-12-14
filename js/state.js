@@ -97,6 +97,9 @@ const net = {
   peerRematchWanted: false,
   drawOfferedBy: null,    // 'w' | 'b' | null
   pendingOptimisticPly: null,
+  hostStateSeq: 0,
+  lastAppliedStateSeq: 0,
+  guestLaserWatchdogTimer: null,
   msgTimestamps: [],
   txSeq: 0,
   rxPktIds: new Set(),

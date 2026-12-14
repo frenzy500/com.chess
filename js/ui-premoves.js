@@ -751,6 +751,9 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
         to: { r: to.r, c: to.c },
         promotion: promotion || null
       });
+      if (isLaserVar && typeof syncGuestLaserWatchdog === 'function') {
+        syncGuestLaserWatchdog();
+      }
       if (!fromPremove) renderAll();
     }
   }
