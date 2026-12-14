@@ -431,6 +431,7 @@
   }
 
   .sidebar[data-mobile-tab="variants"] .game-box,
+  .sidebar[data-mobile-tab="variants"] .analysis-panel,
   .sidebar[data-mobile-tab="variants"] .moves-section,
   .sidebar[data-mobile-tab="variants"] .chat-section {
     display: none !important;
@@ -451,6 +452,7 @@
   }
 
   .sidebar[data-mobile-tab="chat"] .game-box,
+  .sidebar[data-mobile-tab="chat"] .analysis-panel,
   .sidebar[data-mobile-tab="chat"] .mobile-variants-section,
   .sidebar[data-mobile-tab="chat"] .moves-section {
     display: none !important;

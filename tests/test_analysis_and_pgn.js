@@ -86,6 +86,8 @@ console.log('=== Testing Multi-Variant Analysis Engine, PGN/FEN Import, Schrödi
   assert.strictEqual(engine.formatEvalText(-230, null), '-2.3');
   assert.strictEqual(engine.formatEvalText(29000, 3), '+M3');
   assert.strictEqual(engine.formatEvalText(-29000, -2), '-M2');
+  assert.strictEqual(engine.formatEvalText(29000, 0), '1-0', 'White checkmate formats as 1-0, NEVER -M0');
+  assert.strictEqual(engine.formatEvalText(-29000, 0), '0-1', 'Black checkmate formats as 0-1');
 
   assert.strictEqual(engine.classifyMoveQuality(0.1, true).tag, 'best');
   assert.strictEqual(engine.classifyMoveQuality(8.0, false).tag, 'inaccuracy');
@@ -304,4 +306,160 @@ console.log('=== Testing Multi-Variant Analysis Engine, PGN/FEN Import, Schrödi
   console.log('4. PASS: Secret "lol" stealth rules, SVG arrow rendering & Analysis Studio PGN/FEN flow verified!');
 }
 
-console.log('\nALL ANALYSIS, PGN/FEN & SECRET MODE TESTS PASSED!');
+// ---------------------------------------------------------------------------
+// 5. Stockfish UCI readyok Gate, SAN Formatting (+/#), Dual Arrows, Kingless Guard & Mobile Scroll Fix
+// ---------------------------------------------------------------------------
+async function runAsyncAnalysisRegressionTests() {
+  // 5A. Verify mobile move-list scrolling NEVER uses window-jumping scrollIntoView()
+  const uiBoardSrc = fs.readFileSync(path.join(REPO_DIR, 'js/ui-board.js'), 'utf8');
+  assert(
+    !uiBoardSrc.includes('scrollIntoView'),
+    'js/ui-board.js must NEVER call scrollIntoView() (yanks mobile viewport down on < / > taps!)'
+  );
+  assert(
+    uiBoardSrc.includes('scrollChildInsideContainer'),
+    'js/ui-board.js uses internal container-only move list scrolling'
+  );
+
+  // 5B. Verify formatUciPvToSan produces authentic SAN with + / # suffixes (never raw UCI like d1a4!)
+  const scholarBefore = engine.parseFenOrPgnInput('1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6');
+  assert.strictEqual(scholarBefore.ok, true);
+  const mateSan = engine.formatUciPvToSan(scholarBefore.state, 'h5f7', 4);
+  assert.strictEqual(mateSan, 'Qxf7#', `Expected Qxf7#, got ${mateSan}`);
+
+  const checkBefore = engine.parseFenOrPgnInput('1. e4 e5 2. Qh5 g6');
+  assert.strictEqual(checkBefore.ok, true);
+  const checkSan = engine.formatUciPvToSan(checkBefore.state, 'h5e5 f8e7', 4);
+  assert.strictEqual(checkSan, 'Qxe5+ Be7', `Expected Qxe5+ Be7, got ${checkSan}`);
+
+  // 5C. Mock Stockfish Worker that leaks stale previous-ply Black-to-move lines ('-M8 c7d6') BEFORE readyok!
+  // Reproduces the exact user screenshot bug and verifies readyok discards stale lines, keeps +M8, formats SAN, and draws BOTH arrows!
+  const mockListeners = [];
+  class MockStockfishWorker {
+    constructor() {
+      this._initialized = false;
+    }
+    addEventListener(ev, fn) {
+      if (ev === 'message') mockListeners.push(fn);
+    }
+    removeEventListener(ev, fn) {
+      const idx = mockListeners.indexOf(fn);
+      if (idx >= 0) mockListeners.splice(idx, 1);
+    }
+    _emit(line) {
+      for (const fn of mockListeners.slice()) {
+        fn({ data: line });
+      }
+    }
+    postMessage(cmd) {
+      if (cmd === 'uci') {
+        setTimeout(() => this._emit('uciok'), 1);
+      } else if (cmd === 'isready') {
+        if (!this._initialized) {
+          this._initialized = true;
+          setTimeout(() => this._emit('readyok'), 1);
+        } else {
+          // Simulate leftover stale previous-ply output from Black's turn leaking BEFORE readyok!
+          setTimeout(() => {
+            this._emit('info depth 43 multipv 1 score mate -8 pv c7d6');
+            this._emit('info depth 43 multipv 2 score mate -7 pv c6e7');
+            this._emit('bestmove c7d6');
+            this._emit('readyok');
+          }, 2);
+        }
+      } else if (cmd.startsWith('go ')) {
+        // Real White-to-move analysis output after readyok (from user's screenshot position!)
+        setTimeout(() => {
+          this._emit('info depth 16 multipv 1 score mate 8 pv d1a4 c6e7');
+          this._emit('info depth 16 multipv 2 score mate 9 pv f3g4 c6e7');
+          this._emit('bestmove d1a4');
+        }, 4);
+      }
+    }
+  }
+
+  const sandbox = runAppInContext(
+    {
+      Worker: MockStockfishWorker,
+      setTimeout: (fn, ms) => {
+        const id = setTimeout(fn, ms);
+        if (id.unref) id.unref();
+        return id;
+      },
+      clearTimeout,
+      performance: { now: () => Date.now() },
+      document: undefined,
+      window: undefined
+    },
+    `
+    globalThis.__uciTest = {
+      runQuery: (st, opts) => runSinglePositionEngineQuery(st, opts),
+      applyRes: (res, turn) => applyAnalysisResult(res, turn),
+      getAnalysis: () => analysisState,
+      createCustom: (cfg) => createCustomState(cfg)
+    };
+    `
+  );
+
+  // Build exact screenshot-like White-to-move position (White Q d1, B f3, N f5, K g1 vs Black K h7, B c7, N c6)
+  const b = Array.from({ length: 8 }, () => Array(8).fill(null));
+  b[7][6] = 'wk'; // g1
+  b[7][3] = 'wq'; // d1
+  b[5][5] = 'wb'; // f3
+  b[3][5] = 'wn'; // f5
+  b[6][5] = 'wp'; // f2
+  b[6][1] = 'wp'; // b2
+  b[4][4] = 'wp'; // e4
+  b[5][7] = 'wp'; // h3
+  b[1][7] = 'bk'; // h7
+  b[1][2] = 'bb'; // c7
+  b[2][2] = 'bn'; // c6
+  b[2][1] = 'bp'; // b6
+  b[3][2] = 'bp'; // c5
+  b[3][4] = 'bp'; // e5
+  b[4][3] = 'bp'; // d4
+  const whiteTurnState = sandbox.__uciTest.createCustom({
+    variant: 'laser',
+    board: b,
+    turn: 'w',
+    castling: { wK: false, wQ: false, bK: false, bQ: false }
+  });
+
+  const res = await sandbox.__uciTest.runQuery(whiteTurnState, { movetime: 300, multiPv: 3 });
+  assert(res && res.lines && res.lines.length === 2, 'Stockfish returned both top MultiPV lines after discarding stale lines');
+  assert.strictEqual(res.mateIn, 8, `Eval MUST be +M8 for White (NOT flipped -M8 from stale ply!), got ${res.mateIn}`);
+  assert(res.evalCp > 20000, 'Eval centipawns strongly positive for White');
+  assert.strictEqual(res.lines[0].uci, 'd1a4', 'Primary best move is White Qa4 (not stale Black c7d6)');
+  assert.strictEqual(res.lines[0].pvText, 'Qa4 Ne7', `PV #1 formatted as clean SAN, got "${res.lines[0].pvText}"`);
+  assert.strictEqual(res.lines[1].pvText, 'Bg4 Ne7', `PV #2 formatted as clean SAN, got "${res.lines[1].pvText}"`);
+
+  sandbox.__uciTest.applyRes(res, 'w');
+  const aSt = sandbox.__uciTest.getAnalysis();
+  assert(aSt.bestArrow && aSt.bestArrow.from.r === 7 && aSt.bestArrow.from.c === 3 && aSt.bestArrow.to.r === 4 && aSt.bestArrow.to.c === 0, 'Primary best-move arrow (d1 -> a4) populated');
+  assert(aSt.secondArrow && aSt.secondArrow.from.r === 5 && aSt.secondArrow.from.c === 5 && aSt.secondArrow.to.r === 4 && aSt.secondArrow.to.c === 6, 'Secondary best-move arrow (f3 -> g4) ALSO populated');
+
+  // 5D. Kingless Laser Chess terminal state (Black King lasered) MUST NOT call Stockfish and resolves immediately as 1-0!
+  const bNoBk = b.map((row) => row.slice());
+  bNoBk[1][7] = null;
+  const kinglessState = sandbox.__uciTest.createCustom({
+    variant: 'laser',
+    board: bNoBk,
+    turn: 'w',
+    castling: { wK: false, wQ: false, bK: false, bQ: false }
+  });
+  const klRes = await sandbox.__uciTest.runQuery(kinglessState, { movetime: 200, multiPv: 3 });
+  assert.strictEqual(klRes.evalCp, 29000);
+  assert.strictEqual(klRes.mateIn, 0);
+  assert.strictEqual(klRes.lines.length, 0);
+
+  console.log('5. PASS: UCI readyok stale-line guard, SAN +/# notation, dual arrows, kingless guard & mobile scroll fix verified!');
+}
+
+runAsyncAnalysisRegressionTests()
+  .then(() => {
+    console.log('\nALL ANALYSIS, PGN/FEN & SECRET MODE TESTS PASSED!');
+  })
+  .catch((err) => {
+    console.error('Analysis regression tests FAILED:', err);
+    process.exit(1);
+  });

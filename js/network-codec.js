@@ -740,6 +740,10 @@ function validateAndHydrateState(raw) {
                 laserGrade:
                   f.meta.laserGrade && typeof f.meta.laserGrade === 'object'
                     ? {
+                        moverColor:
+                          f.meta.laserGrade.moverColor === 'w' || f.meta.laserGrade.moverColor === 'b'
+                            ? f.meta.laserGrade.moverColor
+                            : null,
                         classification:
                           typeof f.meta.laserGrade.classification === 'string'
                             ? f.meta.laserGrade.classification.slice(0, 24)
@@ -752,6 +756,16 @@ function validateAndHydrateState(raw) {
                           ? Math.max(1, Math.min(6, Math.floor(f.meta.laserGrade.tier)))
                           : null,
                         lasered: Boolean(f.meta.laserGrade.lasered),
+                        laseredPieceCode:
+                          typeof f.meta.laserGrade.laseredPieceCode === 'string' &&
+                          (f.meta.laserGrade.laseredPieceCode[0] === 'w' ||
+                            f.meta.laserGrade.laseredPieceCode[0] === 'b') &&
+                          Object.prototype.hasOwnProperty.call(
+                            PIECE_DEFS,
+                            f.meta.laserGrade.laseredPieceCode.slice(1)
+                          )
+                            ? f.meta.laserGrade.laseredPieceCode
+                            : null,
                         shieldUsed: Boolean(f.meta.laserGrade.shieldUsed),
                         shieldEarned: Number.isFinite(f.meta.laserGrade.shieldEarned)
                           ? Math.max(0, Math.min(2, Math.floor(f.meta.laserGrade.shieldEarned)))

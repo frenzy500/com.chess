@@ -1075,6 +1075,34 @@ function renderStatusAndControls() {
   renderChatUI();
 }
 
+function scrollChildInsideContainer(container, child) {
+  if (!container || !child) return;
+  if (
+    typeof container.getBoundingClientRect === 'function' &&
+    typeof child.getBoundingClientRect === 'function'
+  ) {
+    const cRect = container.getBoundingClientRect();
+    const elRect = child.getBoundingClientRect();
+    if (cRect.height <= 0 || elRect.height <= 0) return;
+    const relTop = elRect.top - cRect.top + container.scrollTop;
+    const relBottom = elRect.bottom - cRect.top + container.scrollTop;
+    if (relTop < container.scrollTop) {
+      container.scrollTop = Math.max(0, relTop - 4);
+    } else if (relBottom > container.scrollTop + container.clientHeight) {
+      container.scrollTop = relBottom - container.clientHeight + 4;
+    }
+    return;
+  }
+  const elTop = child.offsetTop || 0;
+  const elBottom = elTop + (child.offsetHeight || 24);
+  const viewH = container.clientHeight || 200;
+  if (elTop < container.scrollTop) {
+    container.scrollTop = elTop;
+  } else if (elBottom > container.scrollTop + viewH) {
+    container.scrollTop = elBottom - viewH;
+  }
+}
+
 function renderMoveHistory() {
   const moves = gameState.moveHistory;
   if (moves.length === 0) {
@@ -1116,6 +1144,9 @@ function renderMoveHistory() {
           if (lg.lasered) tip += ' — Lasered';
           else if (lg.shieldUsed) tip += ' — Shielded';
           else if (lg.shieldEarned > 0) tip += ` (+${lg.shieldEarned} Shield)`;
+          if (lg.lasered) {
+            el.classList.add('is-lasered-move');
+          }
           tag.title = tip;
           el.appendChild(tag);
           return;
@@ -1179,8 +1210,9 @@ function renderMoveHistory() {
 
   dom.moveList.replaceChildren(frag);
   const activeEl = dom.moveList.querySelector('.move-san.active-ply');
-  if (activeEl && activeEl.scrollIntoView) {
-    activeEl.scrollIntoView({ block: 'nearest' });
+  if (activeEl) {
+    // Scroll ONLY the internal move-list box, NEVER window/page scroll (fixes mobile jump-down on < / >!)
+    scrollChildInsideContainer(dom.moveList, activeEl);
   } else if (viewPly === moves.length) {
     dom.moveList.scrollTop = dom.moveList.scrollHeight;
   }
@@ -1311,6 +1343,11 @@ function stepHistoryTo(targetPly) {
       playSound('fizzle');
     } else if (frame?.meta?.isPass) {
       playSound('turnPass');
+    } else if (frame?.meta?.laserGrade?.lasered) {
+      if (typeof coachLaserVisual !== 'undefined') {
+        coachLaserVisual.replayFlashPly = clamped;
+      }
+      playSound('laserFire');
     } else {
       queueSlideAnimationFromFrame(frame, false);
       const moverColor = (clamped - 1) % 2 === 0 ? 'w' : 'b';

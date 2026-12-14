@@ -957,6 +957,8 @@ function initUI() {
   const resetLocalBoard = () => {
     if (net.mode === 'online') return;
     clearBoardTransientUI();
+    if (typeof clearGameReviewData === 'function') clearGameReviewData();
+    if (typeof analysisState !== 'undefined') analysisState.lastAnalyzedKey = '';
     if (typeof resetLaserRuntimeForNewMatch === 'function') resetLaserRuntimeForNewMatch();
     if (setupConfig.customState) {
       gameState = createCustomState(setupConfig.customState);
@@ -1398,6 +1400,8 @@ if (typeof module !== 'undefined' && module.exports) {
     buildStateAtPly,
     cpToWhiteWinPct,
     formatEvalText,
+    formatUciPvToSan,
+    hasBothKingsOnBoard,
     classifyMoveQuality,
     setAnalysisModeEnabled,
     loadImportedPgnOrFen,
@@ -1433,6 +1437,7 @@ if (typeof module !== 'undefined' && module.exports) {
     resetCoachLaserVisuals,
     computeCoachLaserGeometry,
     getCoachAvatarStateForSide,
-    startCoachDrawClashSequence
+    startCoachDrawClashSequence,
+    inferLaseredPieceCode
   };
 }

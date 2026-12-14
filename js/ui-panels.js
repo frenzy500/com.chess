@@ -412,6 +412,8 @@ function goHome(force = false) {
   editorState.validationError = null;
   premoveQueue = [];
   clearBoardTransientUI();
+  if (typeof clearGameReviewData === 'function') clearGameReviewData();
+  if (typeof analysisState !== 'undefined') analysisState.lastAnalyzedKey = '';
   setGameFeedback('');
 
   if (dom.sidebar) {

@@ -92,10 +92,12 @@ function stateToFEN(state, isCrazyhouse = false) {
 
   const turn = state.turn === 'b' ? 'b' : 'w';
   let cr = '';
-  if (state.castling?.wK) cr += 'K';
-  if (state.castling?.wQ) cr += 'Q';
-  if (state.castling?.bK) cr += 'k';
-  if (state.castling?.bQ) cr += 'q';
+  const hasK = (r, c, col) => state.board[r]?.[c] === col + 'k';
+  const hasR = (r, c, col) => state.board[r]?.[c] === col + 'r';
+  if (state.castling?.wK && hasK(7, 4, 'w') && hasR(7, 7, 'w')) cr += 'K';
+  if (state.castling?.wQ && hasK(7, 4, 'w') && hasR(7, 0, 'w')) cr += 'Q';
+  if (state.castling?.bK && hasK(0, 4, 'b') && hasR(0, 7, 'b')) cr += 'k';
+  if (state.castling?.bQ && hasK(0, 4, 'b') && hasR(0, 0, 'b')) cr += 'q';
   if (!cr) cr = '-';
 
   let ep = '-';

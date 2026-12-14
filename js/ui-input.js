@@ -677,10 +677,10 @@ function renderArrowsOverlay() {
   if (typeof analysisState !== 'undefined') {
     if (analysisState.enabled && analysisState.showArrows && net.mode !== 'editor') {
       if (analysisState.secondArrow) {
-        dom.boardArrows.appendChild(buildArrowElement(analysisState.secondArrow, 0.52, '86, 178, 240'));
+        dom.boardArrows.appendChild(buildArrowElement(analysisState.secondArrow, 0.68, '78, 178, 250'));
       }
       if (analysisState.bestArrow) {
-        dom.boardArrows.appendChild(buildArrowElement(analysisState.bestArrow, 0.86, '62, 207, 118'));
+        dom.boardArrows.appendChild(buildArrowElement(analysisState.bestArrow, 0.88, '62, 207, 118'));
       }
     } else if (typeof isSecretAssistActive === 'function' && isSecretAssistActive() && analysisState.secretArrow) {
       dom.boardArrows.appendChild(buildArrowElement(analysisState.secretArrow, 0.82, '62, 207, 118'));

@@ -163,6 +163,12 @@ function startNewMatchAsHost(isRematch = false) {
   premoveLocalViewer = null;
   premoveOutcomeNotice = '';
   premovePendingMove = null;
+  if (typeof setAnalysisModeEnabled === 'function' && typeof analysisState !== 'undefined' && analysisState.enabled) {
+    setAnalysisModeEnabled(false);
+  }
+  if (typeof clearGameReviewData === 'function') {
+    clearGameReviewData();
+  }
   clearBoardTransientUI();
   if (typeof resetLaserRuntimeForNewMatch === 'function') {
     resetLaserRuntimeForNewMatch();
@@ -553,6 +559,12 @@ function handleGuestIncomingData(data) {
     clockState.lowTimeWarned = false;
 
     premoveQueue = [];
+    if (typeof setAnalysisModeEnabled === 'function' && typeof analysisState !== 'undefined' && analysisState.enabled) {
+      setAnalysisModeEnabled(false);
+    }
+    if (typeof clearGameReviewData === 'function') {
+      clearGameReviewData();
+    }
     clearBoardTransientUI();
     if (typeof resetLaserRuntimeForNewMatch === 'function') {
       resetLaserRuntimeForNewMatch();

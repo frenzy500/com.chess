@@ -834,10 +834,25 @@ async function runRuntimeIntegrationTests() {
   await p2;
 
   assert.strictEqual(host.__get('gameState.board[3][3]'), null, 'White Queen on d5 was lasered off');
+  assert.strictEqual(
+    host.__get('gameState.historyFrames[1].meta.laserGrade.laseredPieceCode'),
+    'wq',
+    'History frame persists laseredPieceCode ("wq") for charred ghost visualization'
+  );
+  assert.strictEqual(
+    host.__get('gameState.historyFrames[1].meta.laserGrade.moverColor'),
+    'w',
+    'History frame persists moverColor for laser visuals'
+  );
 
   // Sync settled state to Guest -> queued premove e6xd5 MUST cancel cleanly without sending anything!
   guest.__syncPkt = sentByHost[sentByHost.length - 1];
   guest.__set(`handleGuestIncomingData(globalThis.__syncPkt);`);
+  assert.strictEqual(
+    guest.__get('gameState.historyFrames[gameState.historyFrames.length - 1].meta.laserGrade.laseredPieceCode'),
+    'wq',
+    'Guest preserves laseredPieceCode across P2P serialization & hydration'
+  );
   assert.strictEqual(guest.__get('premoveQueue.length'), 0, 'Illegal premove canceled cleanly');
   assert.strictEqual(guest.__guestOutbox.length, 0, 'No illegal move sent after target vanished');
   assert.strictEqual(guest.__get('gameState.turn'), 'b', 'Black turn starts normally after premove cancel');

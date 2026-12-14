@@ -1,7 +1,7 @@
 /* Laser Chess Live HUD, Coach Dual Eye-Laser System & Chess.com Classification Badges */
 'use strict';
 
-const COACH_ASSET_QUERY = '?v=20261214a';
+const COACH_ASSET_QUERY = '?v=20261214b';
 const COACH_FUNNY_HOLD_MS = 1000;
 const COACH_MISSED_KING_LINE = 'what the fuck are you doing';
 const COACH_DRAW_CLASH_DURATIONS = Object.freeze({
@@ -47,6 +47,10 @@ const coachLaserVisual = {
   firingTargetSq: null,  // { r, c } target square being lasered
   holdColor: null,       // 'w' | 'b' during 1.0s post-fire funny face hold
   holdTimer: null,
+  catchupTimer: null,    // Local catch-up beam timer if Guest missed 'lasering' packet
+  catchupActive: false,
+  lastFiredPly: 0,       // Highest ply whose coach laser beam already fired visually
+  replayFlashPly: null,  // Briefly flashes scorch burst when stepping forward onto a lasered move
   permanentColor: null,  // 'w' | 'b' locked on game-over if a King was lasered
   lastBeamKey: '',
   // Anime Draw Beam-Clash state
@@ -95,6 +99,10 @@ function resetCoachLaserVisuals() {
     clearTimeout(coachLaserVisual.holdTimer);
     coachLaserVisual.holdTimer = null;
   }
+  if (coachLaserVisual.catchupTimer) {
+    clearTimeout(coachLaserVisual.catchupTimer);
+    coachLaserVisual.catchupTimer = null;
+  }
   cancelCoachDrawClashAnimation();
   coachLaserVisual.angryColor = null;
   coachLaserVisual.speechColor = null;
@@ -102,6 +110,9 @@ function resetCoachLaserVisuals() {
   coachLaserVisual.firingColor = null;
   coachLaserVisual.firingTargetSq = null;
   coachLaserVisual.holdColor = null;
+  coachLaserVisual.catchupActive = false;
+  coachLaserVisual.lastFiredPly = 0;
+  coachLaserVisual.replayFlashPly = null;
   coachLaserVisual.permanentColor = null;
   coachLaserVisual.lastBeamKey = '';
   coachLaserVisual.drawClashKey = null;
@@ -116,7 +127,12 @@ function resetCoachLaserVisuals() {
     dom.coachLaserOverlay.classList.add('hidden');
   }
   if (dom.boardShell) {
-    dom.boardShell.classList.remove('laser-clash-shake', 'laser-clash-shake-intense', 'laser-annihilated');
+    dom.boardShell.classList.remove(
+      'laser-clash-shake',
+      'laser-clash-shake-intense',
+      'laser-hit-shake',
+      'laser-annihilated'
+    );
   }
   for (const card of [dom.topCoachCard, dom.bottomCoachCard]) {
     if (card) card.classList.remove('is-triggered', 'is-angry', 'is-firing', 'is-charging', 'is-clashing', 'is-ko');
@@ -689,11 +705,20 @@ function syncCoachLaserStateFromGame(showHud) {
       clearTimeout(coachLaserVisual.holdTimer);
       coachLaserVisual.holdTimer = null;
     }
+    if (coachLaserVisual.catchupTimer) {
+      clearTimeout(coachLaserVisual.catchupTimer);
+      coachLaserVisual.catchupTimer = null;
+    }
+    coachLaserVisual.catchupActive = false;
     coachLaserVisual.angryColor = null;
     coachLaserVisual.firingColor = ev.moverColor;
     coachLaserVisual.firingTargetSq = { r: ev.laserTargetSq.r, c: ev.laserTargetSq.c };
+    coachLaserVisual.lastFiredPly = Math.max(coachLaserVisual.lastFiredPly, ev.ply || gameState.moveHistory.length);
     coachLaserVisual.holdColor = ev.moverColor;
     coachLaserVisual.permanentColor = null;
+    if (dom.boardShell) {
+      dom.boardShell.classList.add('laser-hit-shake');
+    }
     if (ev.reason === 'missed_king_capture') {
       coachLaserVisual.speechColor = ev.moverColor;
       coachLaserVisual.speechText = COACH_MISSED_KING_LINE;
@@ -702,6 +727,52 @@ function syncCoachLaserStateFromGame(showHud) {
       coachLaserVisual.speechText = '';
     }
     return;
+  }
+
+  // Catch-up beam for online Guest (or skipped 'lasering' frame): if a lasered move settled directly to 'idle'
+  // without ever firing visually on this client, play a 480ms non-blocking Coach Eye-Laser right now!
+  if (
+    viewingLive &&
+    phase === 'idle' &&
+    ev?.lasered &&
+    ev.laserTargetSq &&
+    ev.moverColor &&
+    (ev.ply || 0) > coachLaserVisual.lastFiredPly &&
+    (ev.ply || 0) === gameState.moveHistory.length &&
+    !coachLaserVisual.catchupActive
+  ) {
+    coachLaserVisual.lastFiredPly = ev.ply || gameState.moveHistory.length;
+    coachLaserVisual.catchupActive = true;
+    coachLaserVisual.angryColor = null;
+    coachLaserVisual.firingColor = ev.moverColor;
+    coachLaserVisual.firingTargetSq = { r: ev.laserTargetSq.r, c: ev.laserTargetSq.c };
+    coachLaserVisual.holdColor = ev.moverColor;
+    if (dom.boardShell) {
+      dom.boardShell.classList.add('laser-hit-shake');
+    }
+    playSound('laserFire');
+    if (coachLaserVisual.catchupTimer) clearTimeout(coachLaserVisual.catchupTimer);
+    coachLaserVisual.catchupTimer = setTimeout(() => {
+      coachLaserVisual.catchupTimer = null;
+      coachLaserVisual.catchupActive = false;
+      if (dom.boardShell) dom.boardShell.classList.remove('laser-hit-shake');
+      if (typeof renderLaserHud === 'function') renderLaserHud();
+    }, 480);
+    return;
+  }
+
+  // Keep local catch-up beam alive until its 480ms timer completes
+  if (coachLaserVisual.catchupActive) {
+    if (viewingLive) return;
+    if (coachLaserVisual.catchupTimer) {
+      clearTimeout(coachLaserVisual.catchupTimer);
+      coachLaserVisual.catchupTimer = null;
+    }
+    coachLaserVisual.catchupActive = false;
+  }
+
+  if (dom.boardShell) {
+    dom.boardShell.classList.remove('laser-hit-shake');
   }
 
   coachLaserVisual.angryColor = null;
@@ -1153,6 +1224,82 @@ function laserSquareToBoardPct(sq) {
   };
 }
 
+function inferLaseredPieceCode(activeEvent, displayFrame, activePly) {
+  if (activeEvent?.laseredPieceCode) return activeEvent.laseredPieceCode;
+  if (!activeEvent?.lasered) return null;
+  const mover =
+    activeEvent.moverColor ||
+    displayFrame?.meta?.moverColor ||
+    (activePly > 0 ? ((activePly - 1) % 2 === 0 ? 'w' : 'b') : null);
+  if (activeEvent.reason === 'missed_king_capture' && mover) {
+    return mover + 'k';
+  }
+  if (displayFrame?.meta?.castleSide && mover) {
+    return mover + 'r';
+  }
+  if (displayFrame?.meta?.promotion && mover) {
+    return mover + displayFrame.meta.promotion;
+  }
+  if (activePly > 0 && displayFrame?.lastMove?.from && typeof getFrameForPly === 'function') {
+    const prevFrame = getFrameForPly(activePly - 1);
+    const fromCode = prevFrame?.board?.[displayFrame.lastMove.from.r]?.[displayFrame.lastMove.from.c];
+    if (fromCode) return fromCode;
+  }
+  return null;
+}
+
+function buildLaserScorchOverlayEl(targetSq, victimCode, isFresh) {
+  const tPos = laserSquareToBoardPct(targetSq);
+  const wrap = document.createElement('div');
+  wrap.className = 'laser-scorch-sq' + (isFresh ? ' is-fresh' : '');
+  wrap.style.left = `${tPos.leftPct}%`;
+  wrap.style.top = `${tPos.topPct}%`;
+
+  const crater = document.createElement('div');
+  crater.className = 'laser-scorch-mark';
+  wrap.appendChild(crater);
+
+  if (victimCode && typeof getPieceSvgDataUri === 'function') {
+    const ghost = document.createElement('img');
+    ghost.className = 'laser-ghost-piece';
+    ghost.src = getPieceSvgDataUri(victimCode);
+    ghost.alt = '';
+    ghost.draggable = false;
+    wrap.appendChild(ghost);
+  }
+
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const slash = document.createElementNS(svgNs, 'svg');
+  slash.setAttribute('viewBox', '0 0 100 100');
+  slash.setAttribute('class', 'laser-slash-svg');
+  slash.setAttribute('aria-hidden', 'true');
+
+  const mkLine = (x1, y1, x2, y2, stroke, width, op) => {
+    const ln = document.createElementNS(svgNs, 'line');
+    ln.setAttribute('x1', String(x1));
+    ln.setAttribute('y1', String(y1));
+    ln.setAttribute('x2', String(x2));
+    ln.setAttribute('y2', String(y2));
+    ln.setAttribute('stroke', stroke);
+    ln.setAttribute('stroke-width', String(width));
+    ln.setAttribute('stroke-linecap', 'round');
+    if (op !== undefined) ln.setAttribute('opacity', String(op));
+    return ln;
+  };
+  slash.appendChild(mkLine(24, 24, 76, 76, '#ff264d', 9, 0.72));
+  slash.appendChild(mkLine(76, 24, 24, 76, '#ff264d', 9, 0.72));
+  slash.appendChild(mkLine(24, 24, 76, 76, '#ffe5ea', 3, 0.85));
+  slash.appendChild(mkLine(76, 24, 24, 76, '#ffe5ea', 3, 0.85));
+  wrap.appendChild(slash);
+
+  const tag = document.createElement('span');
+  tag.className = 'laser-scorch-tag';
+  tag.textContent = 'LASERED';
+  wrap.appendChild(tag);
+
+  return wrap;
+}
+
 function renderLaserBoardOverlays() {
   if (!dom.laserVfxLayer) return;
 
@@ -1242,9 +1389,21 @@ function renderLaserBoardOverlays() {
     }
   }
 
-  // 3. Piece Vaporization Impact VFX during 'lasering' phase (Coach Dual Eye-Lasers fire on #coach-laser-overlay)
-  if (viewingLive && phase === 'lasering' && activeEvent?.lasered && activeEvent.laserTargetSq) {
+  // 3. Piece Vaporization Impact VFX during 'lasering' (or Guest catch-up) phase!
+  const isActiveBeamHit = Boolean(
+    viewingLive &&
+      activeEvent?.lasered &&
+      activeEvent.laserTargetSq &&
+      (phase === 'lasering' || coachLaserVisual.catchupActive)
+  );
+  if (isActiveBeamHit) {
     const tPos = laserSquareToBoardPct(activeEvent.laserTargetSq);
+
+    const shock = document.createElement('div');
+    shock.className = 'laser-shockwave-ring';
+    shock.style.left = `${tPos.leftPct}%`;
+    shock.style.top = `${tPos.topPct}%`;
+    frag.appendChild(shock);
 
     const impact = document.createElement('div');
     impact.className = 'laser-impact-burst';
@@ -1261,6 +1420,26 @@ function renderLaserBoardOverlays() {
         victimSqEl.classList.add('laser-vaporizing');
       }
     }
+    hasElements = true;
+  }
+
+  // 3B. Persisted Scorched Crater + Vaporized Ghost Piece Silhouette after settlement AND during Replay (< / >)!
+  const activePly = viewingLive ? gameState.moveHistory.length : viewPly;
+  const showSettledScorch = Boolean(
+    activeEvent?.lasered &&
+      activeEvent.laserTargetSq &&
+      (!viewingLive || phase === 'idle') &&
+      !(viewingLive && coachLaserVisual.annihilated && isLaserDrawStatus(gameState.status))
+  );
+  if (showSettledScorch) {
+    const victimCode = inferLaseredPieceCode(activeEvent, displayFrame, activePly);
+    const isFreshReplayHit = !viewingLive && coachLaserVisual.replayFlashPly === activePly;
+    if (isFreshReplayHit) {
+      coachLaserVisual.replayFlashPly = null;
+    }
+    frag.appendChild(
+      buildLaserScorchOverlayEl(activeEvent.laserTargetSq, victimCode, isFreshReplayHit || coachLaserVisual.catchupActive)
+    );
     hasElements = true;
   }
 

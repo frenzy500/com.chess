@@ -934,10 +934,12 @@ function applyLaserSettlementToState(postMoveState, event) {
     const nextMeta = {
       ...(prevFrame.meta || {}),
       laserGrade: {
+        moverColor: event.moverColor || null,
         classification: event.classification,
         label: event.label,
         tier: event.tier,
         lasered: Boolean(event.lasered),
+        laseredPieceCode: event.laseredPieceCode || null,
         shieldUsed: Boolean(event.shieldUsed),
         shieldEarned: event.shieldEarned || 0,
         reason: event.reason,
