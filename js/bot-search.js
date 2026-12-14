@@ -43,6 +43,7 @@ function getBotEngineName(variant, elo) {
   if (v === 'fog') return 'Apex Fog';
   if (v === 'cannibal') return 'Apex Cannibal';
   if (v === 'teleport') return 'Apex Teleport';
+  if (v === 'rewind') return 'Apex Rewind';
   return 'Apex Engine';
 }
 
@@ -126,16 +127,22 @@ function parseUciMoveForState(uciStr, state) {
     return legalDrops.find((m) => m.to.r === to.r && m.to.c === to.c) || null;
   }
 
-  const moveMatch = s.match(/^([a-h])([1-8])([a-h])([1-8])([qrbn])?(t)?$/i);
+  const moveMatch = s.match(/^([a-h])([1-8])([a-h])([1-8])([qrbn])?(t|w)?$/i);
   if (!moveMatch) return null;
   const from = { r: 8 - Number(moveMatch[2]), c: moveMatch[1].charCodeAt(0) - 97 };
   const to = { r: 8 - Number(moveMatch[4]), c: moveMatch[3].charCodeAt(0) - 97 };
   const promo = moveMatch[5] ? moveMatch[5].toLowerCase() : null;
-  const wantTeleport = Boolean(moveMatch[6]);
+  const suffix = moveMatch[6] ? moveMatch[6].toLowerCase() : '';
+  const wantTeleport = suffix === 't';
+  const wantRewind = suffix === 'w';
 
   const legal = getLegalMovesForSquare(state, from.r, from.c);
   const matching = legal.filter((m) => m.to.r === to.r && m.to.c === to.c);
   if (matching.length === 0) return null;
+  if (wantRewind) {
+    const rwExact = matching.find((m) => Boolean(m.isRewind));
+    if (rwExact) return rwExact;
+  }
   if (matching.length > 1) {
     const tpExact = matching.find((m) => Boolean(m.isTeleport) === wantTeleport);
     if (tpExact) return tpExact;
@@ -388,6 +395,10 @@ function makeFastSearchState(state) {
       typeof cloneTeleportersMeta === 'function' && state.teleporters
         ? cloneTeleportersMeta(state.teleporters)
         : null,
+    rewind:
+      typeof cloneRewindGrid === 'function' && state.rewind
+        ? cloneRewindGrid(state.rewind)
+        : null,
     fogMasked: false,
     fogVisible: null,
     fogLegalMoves: null,
@@ -530,6 +541,10 @@ function applyFastSearchMove(state, move) {
       next.promoted = Array.from(promoSet);
     }
 
+    if (vDef.rewindChess && typeof applyMoveToRewindGrid === 'function') {
+      next.rewind = applyMoveToRewindGrid(state.rewind, state.board, move);
+    }
+
     if (vDef.schrodinger) {
       if (!next.schrodinger) next.schrodinger = createInitialSchrodingerMeta();
       if (!next.schrodinger[pieceColor]) next.schrodinger[pieceColor] = createInitialSchrodingerSideMeta();
@@ -562,7 +577,10 @@ function applyFastSearchMove(state, move) {
     if (touches(0, 7)) next.castling.bK = false;
     if (touches(0, 0)) next.castling.bQ = false;
 
-    next.enPassant = pieceColor === turnColor && move.enPassantTarget ? { ...move.enPassantTarget } : null;
+    next.enPassant =
+      !move.isRewind && pieceColor === turnColor && move.enPassantTarget
+        ? { ...move.enPassantTarget }
+        : null;
   }
 
   next.turn = enemyColor;
@@ -606,13 +624,16 @@ function computeFastHash(state) {
         : '-';
     h += '|T:' + enc(state.teleporters.w) + ':' + enc(state.teleporters.b);
   }
+  if (state.variant === 'rewind' && state.rewind && typeof computeRewindPositionKeyPart === 'function') {
+    h += '|R:' + computeRewindPositionKeyPart(state);
+  }
   return h;
 }
 
 function getMoveIdKey(m) {
   if (!m) return '';
   if (m.isDrop) return `@${m.dropType}${m.to.r}${m.to.c}`;
-  return `${m.from.r}${m.from.c}${m.to.r}${m.to.c}${m.promotion || ''}${m.isTeleport ? 't' : ''}`;
+  return `${m.from.r}${m.from.c}${m.to.r}${m.to.c}${m.promotion || ''}${m.isTeleport ? 't' : m.isRewind ? 'w' : ''}`;
 }
 
 function moveToBotUci(m) {
@@ -627,7 +648,7 @@ function moveToBotUci(m) {
       FILES[m.to.c] +
       (8 - m.to.r) +
       (m.promotion || '') +
-      (m.isTeleport ? 't' : '')
+      (m.isTeleport ? 't' : m.isRewind ? 'w' : '')
     );
   }
   return '';
@@ -750,6 +771,49 @@ function evaluateFastState(state, povColor) {
     }
   }
 
+  // Rewind Chess: reward active Rewind charges, central/King-zone minefield squares & ambush threats!
+  if (vDef.rewindChess && state.rewind) {
+    const rwReserve = { p: 6, n: 14, b: 14, r: 20, q: 28, k: 16 };
+    for (let r = 0; r < 8; r++) {
+      const bRow = board[r];
+      const gRow = state.rewind[r];
+      if (!bRow || !gRow) continue;
+      for (let c = 0; c < 8; c++) {
+        const code = bRow[c];
+        if (!code) continue;
+        const cell = gRow[c];
+        if (!cell || cell.used) continue;
+        const col = code[0];
+        const type = code.slice(1);
+        const sign = col === 'w' ? 1 : -1;
+        const enemyKing = col === 'w' ? bKing : wKing;
+        const curIdx = r * 8 + c;
+        let bonus = cell.hist.length >= 2 ? rwReserve[type] || 10 : 4;
+        let mineCount = 0;
+        for (let i = 0; i < cell.hist.length; i++) {
+          const sqIdx = cell.hist[i];
+          if (sqIdx === curIdx) continue;
+          const hr = (sqIdx / 8) | 0;
+          const hc = sqIdx % 8;
+          if (mineCount < 4) {
+            bonus += 5;
+            if (hr >= 2 && hr <= 5 && hc >= 2 && hc <= 5) bonus += 5;
+          }
+          mineCount++;
+          if (enemyKing && Math.abs(hr - enemyKing.r) + Math.abs(hc - enemyKing.c) <= 2) {
+            bonus += 14;
+          }
+          const occ = board[hr][hc];
+          if (occ && occ[0] !== col) {
+            const occVal = BOT_PIECE_VAL[occ.slice(1)] || 100;
+            bonus += Math.min(36, Math.round(occVal * 0.05));
+          }
+        }
+        score += sign * bonus;
+      }
+    }
+  }
+
   // Capture-the-King variants: directly attacking enemy King on your upcoming turn is lethal!
   if (vDef.royalCaptureWins) {
     const wKingAttacked = isSquareAttacked(state, wKing.r, wKing.c, 'b');
@@ -792,6 +856,7 @@ function scoreMoveForOrdering(state, move, ttMoveKey, killerKey) {
   if (move.promotion) s += 85000 + (BOT_PIECE_VAL[move.promotion] || 400);
   if (move.castleSide) s += 28000;
   if (move.isTeleport) s += move.isTeleportSwap ? 24000 : 21000;
+  if (move.isRewind && !move.captureSq) s += 16000;
   if (move.isDrop) s += 24000 + (BOT_PIECE_VAL[move.dropType] || 100);
   if (mk && mk === killerKey) s += 45000;
   // Center preference for quiet moves
@@ -934,7 +999,7 @@ function runAlphaBetaSearch(rootState, options = {}) {
       } else {
         // Late Move Reduction on quiet tail moves at depth >= 3
         let nextDepth = depth - 1;
-        if (depth >= 3 && i >= 6 && !m.captureSq && !m.promotion && !m.isDrop) {
+        if (depth >= 3 && i >= 6 && !m.captureSq && !m.promotion && !m.isDrop && !m.isRewind) {
           sc = -negamax(child, nextDepth - 1, -alpha - 1, -alpha, ply + 1);
           if (!aborted && sc > alpha) {
             sc = -negamax(child, nextDepth, -beta, -alpha, ply + 1);

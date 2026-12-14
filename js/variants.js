@@ -129,6 +129,16 @@ const VARIANT_DEFS = {
     fogOfWar: false,
     royalCaptureWins: false,
     teleportChess: true
+  },
+  rewind: {
+    name: 'Rewind Chess',
+    shortName: 'Rewind',
+    description: 'Every piece (including pawns & King) has a one-time Rewind to jump back to any square it previously landed on — capturing enemies there and turning unused past squares into attacked minefields!',
+    allowSelfCapture: false,
+    allowDrops: false,
+    fogOfWar: false,
+    royalCaptureWins: false,
+    rewindChess: true
   }
 };
 

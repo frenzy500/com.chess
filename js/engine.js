@@ -219,7 +219,8 @@ function cloneLastMove(lm) {
     to: lm.to ? { r: lm.to.r, c: lm.to.c } : null,
     isDrop: Boolean(lm.isDrop),
     dropType: lm.dropType || null,
-    isTeleport: Boolean(lm.isTeleport)
+    isTeleport: Boolean(lm.isTeleport),
+    isRewind: Boolean(lm.isRewind)
   };
 }
 
@@ -278,6 +279,7 @@ function makeHistoryFrame(state, meta = null) {
     schrodinger: cloneSchrodingerMeta(state.schrodinger),
     laser: cloneLaserMeta(state.laser),
     teleporters: state.teleporters ? cloneTeleportersMeta(state.teleporters) : null,
+    rewind: state.rewind ? cloneRewindGrid(state.rewind) : null,
     fogVisible,
     fogVis,
     meta: meta ? { ...meta } : null
@@ -368,6 +370,12 @@ function createInitialState(variant = 'standard', options = {}) {
                 picked: Boolean(options.blackExitSq || options.ready)
               }
             }
+        : null,
+    rewind:
+      cleanVariant === 'rewind'
+        ? options.rewind
+          ? hydrateRewindGrid(options.rewind, startBoard)
+          : createInitialRewindGrid(startBoard)
         : null
   };
   if (cleanVariant === 'dice') {
@@ -471,7 +479,13 @@ function createCustomState(config = {}) {
       cleanVariant === 'laser'
         ? cloneLaserMeta(config.laser) || createInitialLaserMeta()
         : null,
-    teleporters
+    teleporters,
+    rewind:
+      cleanVariant === 'rewind'
+        ? config.rewind
+          ? hydrateRewindGrid(config.rewind, customBoard)
+          : createInitialRewindGrid(customBoard)
+        : null
   };
 
   if (cleanVariant === 'schrodinger') {
@@ -578,6 +592,7 @@ function cloneState(state) {
       schrodinger: cloneSchrodingerMeta(f.schrodinger),
       laser: cloneLaserMeta(f.laser),
       teleporters: f.teleporters ? cloneTeleportersMeta(f.teleporters) : null,
+      rewind: f.rewind ? cloneRewindGrid(f.rewind) : null,
       fogVisible: Array.isArray(f.fogVisible) ? f.fogVisible.slice() : null,
       fogVis: f.fogVis
         ? {
@@ -612,7 +627,8 @@ function cloneState(state) {
     dice: cloneDiceState(state.dice),
     schrodinger: cloneSchrodingerMeta(state.schrodinger),
     laser: cloneLaserMeta(state.laser),
-    teleporters: state.teleporters ? cloneTeleportersMeta(state.teleporters) : null
+    teleporters: state.teleporters ? cloneTeleportersMeta(state.teleporters) : null,
+    rewind: state.rewind ? cloneRewindGrid(state.rewind) : null
   };
 }
 
@@ -673,6 +689,9 @@ function computePositionKey(state) {
       return `H:${ex}`;
     };
     extra += ` [TP:${fmtTp(state.teleporters.w)}|${fmtTp(state.teleporters.b)}]`;
+  }
+  if (vDef.rewindChess && state.rewind && typeof computeRewindPositionKeyPart === 'function') {
+    extra += ` [RW:${computeRewindPositionKeyPart(state)}]`;
   }
 
   return `${state.variant || 'standard'} ${rows} ${state.turn} ${cr} ${ep}${extra}`;
@@ -909,6 +928,15 @@ function getPremoveTargetsForSquare(state, r, c, color) {
   for (const m of generatePseudoMoves(soloState, r, c, false)) addTarget(m.to.r, m.to.c);
   for (const m of generatePseudoMoves(soloState, r, c, true)) addTarget(m.to.r, m.to.c);
 
+  if (getVariantDef(state).rewindChess && state.rewind) {
+    const rwCell = state.rewind[r]?.[c];
+    if (rwCell && !rwCell.used && Array.isArray(rwCell.hist)) {
+      for (const sqIdx of rwCell.hist) {
+        addTarget((sqIdx / BOARD_SIZE) | 0, sqIdx % BOARD_SIZE);
+      }
+    }
+  }
+
   return targets;
 }
 
@@ -928,6 +956,14 @@ function getPremoveDropTargets(state, dropType, color) {
 }
 
 function isSquareAttacked(state, targetR, targetC, byColor) {
+  if (
+    getVariantDef(state).rewindChess &&
+    state.rewind &&
+    typeof isSquareAttackedByRewind === 'function' &&
+    isSquareAttackedByRewind(state, targetR, targetC, byColor)
+  ) {
+    return true;
+  }
   for (let r = 0; r < BOARD_SIZE; r++) {
     for (let c = 0; c < BOARD_SIZE; c++) {
       const code = state.board[r][c];
@@ -1118,7 +1154,11 @@ function createProbeState(state, nextBoard, move) {
     board: nextBoard,
     castling: state.castling,
     enPassant: null,
-    secretQueens: null
+    secretQueens: null,
+    rewind:
+      getVariantDef(state).rewindChess && state.rewind && typeof applyMoveToRewindGrid === 'function'
+        ? applyMoveToRewindGrid(state.rewind, state.board, move)
+        : null
   };
   if (state.secretQueens) {
     probe.secretQueens = {
@@ -1401,6 +1441,13 @@ function getLegalMovesForSquare(state, r, c) {
     }
   }
 
+  if (vDef.rewindChess && typeof generateRewindLegalMovesForSquare === 'function') {
+    const rwMoves = generateRewindLegalMovesForSquare(state, r, c, legal);
+    for (const rm of rwMoves) {
+      legal.push(rm);
+    }
+  }
+
   return legal;
 }
 
@@ -1603,6 +1650,17 @@ function formatMoveSAN(prevState, move, nextState) {
     const arrow = move.isTeleportSwap ? '=>' : '->';
     return addCheckSuffix(
       `${sym}${coordToAlgebraic(move.from.r, move.from.c)}${arrow}${coordToAlgebraic(move.to.r, move.to.c)}`
+    );
+  }
+
+  if (move.isRewind && move.from && move.to) {
+    const movingCode = prevState.board[move.from.r]?.[move.from.c];
+    const type = movingCode ? getPieceType(movingCode) : 'p';
+    const def = PIECE_DEFS[type];
+    const sym = type === 'p' ? '' : def?.symbol || type.toUpperCase();
+    const capMark = move.captureSq ? 'x' : '';
+    return addCheckSuffix(
+      `${sym}${coordToAlgebraic(move.from.r, move.from.c)}${capMark}~${coordToAlgebraic(move.to.r, move.to.c)}`
     );
   }
 
@@ -1883,6 +1941,10 @@ function applyMove(state, move, options = {}) {
     }
     next.promoted = Array.from(promoSet);
 
+    if (vDef.rewindChess && typeof applyMoveToRewindGrid === 'function') {
+      next.rewind = applyMoveToRewindGrid(state.rewind, state.board, move);
+    }
+
     if (vDef.schrodinger) {
       if (!next.schrodinger) next.schrodinger = createInitialSchrodingerMeta();
       if (!next.schrodinger[pieceColor]) {
@@ -1933,7 +1995,9 @@ function applyMove(state, move, options = {}) {
     if (touches(0, 0)) next.castling.bQ = false;
 
     next.enPassant =
-      pieceColor === turnColor && move.enPassantTarget ? { ...move.enPassantTarget } : null;
+      !move.isRewind && pieceColor === turnColor && move.enPassantTarget
+        ? { ...move.enPassantTarget }
+        : null;
 
     if (moverType === 'p' || capturedType !== null) {
       next.halfMoveClock = 0;
@@ -1948,7 +2012,8 @@ function applyMove(state, move, options = {}) {
       from: { ...move.from },
       to: { ...move.to },
       isDrop: false,
-      dropType: null
+      dropType: null,
+      isRewind: Boolean(move.isRewind)
     };
   }
 
@@ -2111,7 +2176,8 @@ function applyMove(state, move, options = {}) {
         move.isTeleport && teleportSwapLandingSq
           ? { r: teleportSwapLandingSq.r, c: teleportSwapLandingSq.c }
           : null,
-      swappedCode: teleportSwappedCode || null
+      swappedCode: teleportSwappedCode || null,
+      isRewind: Boolean(move.isRewind)
     })
   );
 

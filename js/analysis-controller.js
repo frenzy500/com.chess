@@ -1,7 +1,7 @@
 /* Unified Auto-Variant Game Analysis, Full Game Review & Secret "lol" Live Arrows */
 'use strict';
 
-const ANALYSIS_ASSET_QUERY = '?v=20261214e';
+const ANALYSIS_ASSET_QUERY = '?v=20261214f';
 
 const analysisState = {
   enabled: false,          // Explicit Analysis Mode (Eval Bar + Top 3 Lines + Best Arrows + Game Review)
@@ -124,6 +124,7 @@ function getAnalysisEngineDisplayName(variant) {
   if (v === 'fog') return 'Apex Fog';
   if (v === 'premove') return 'Apex Premove';
   if (v === 'teleport') return 'Apex Teleport';
+  if (v === 'rewind') return 'Apex Rewind';
   return 'Apex Engine';
 }
 
@@ -265,9 +266,9 @@ function buildStateAtPly(plyIndex) {
     typeof getFrameForPly === 'function' ? getFrameForPly(clamped) : gameState.historyFrames[clamped];
   if (!frame) return cloneState(gameState);
 
-  // Reconstruct enPassant square if the move reaching this ply was a 2-rank pawn push
+  // Reconstruct enPassant square if the move reaching this ply was a 2-rank pawn push (never on a Rewind!)
   let epSq = null;
-  if (frame.lastMove?.from && frame.lastMove?.to) {
+  if (frame.lastMove?.from && frame.lastMove?.to && !frame.lastMove.isRewind) {
     const lm = frame.lastMove;
     const movedCode = frame.board[lm.to.r]?.[lm.to.c];
     if (movedCode && getPieceType(movedCode) === 'p' && Math.abs(lm.to.r - lm.from.r) === 2 && lm.to.c === lm.from.c) {
@@ -335,6 +336,10 @@ function buildStateAtPly(plyIndex) {
     teleporters:
       typeof cloneTeleportersMeta === 'function' && frame.teleporters
         ? cloneTeleportersMeta(frame.teleporters)
+        : null,
+    rewind:
+      typeof cloneRewindGrid === 'function' && frame.rewind
+        ? cloneRewindGrid(frame.rewind)
         : null
   };
   if (st.variant === 'dice' && (!st.dice || st.dice.rolled === false)) {
@@ -413,7 +418,8 @@ function buildArrowFromResolvedMove(move, turnColor) {
       from: { r: move.from.r, c: move.from.c },
       to: { r: move.to.r, c: move.to.c },
       promotion: move.promotion || null,
-      isTeleport: Boolean(move.isTeleport)
+      isTeleport: Boolean(move.isTeleport),
+      isRewind: Boolean(move.isRewind)
     };
   }
   return null;
@@ -1210,7 +1216,8 @@ async function runFullGameReview() {
             bm.from?.c === frame.lastMove.from?.c &&
             bm.to?.r === frame.lastMove.to?.r &&
             bm.to?.c === frame.lastMove.to?.c &&
-            Boolean(bm.isTeleport) === Boolean(frame.lastMove.isTeleport))
+            Boolean(bm.isTeleport) === Boolean(frame.lastMove.isTeleport) &&
+            Boolean(bm.isRewind) === Boolean(frame.lastMove.isRewind))
     );
     const isBest = coordMatch || Boolean(bestSan && playedSan && playedSan === bestSan);
     const cls = classifyMoveQuality(moverWinDrop, isBest);

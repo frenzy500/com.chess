@@ -78,6 +78,10 @@
   --var-teleport-border: #4a5096;
   --var-teleport-fg: #93a8ff;
 
+  --var-rewind-bg: #3b3019;
+  --var-rewind-border: #7d6229;
+  --var-rewind-fg: #f6c95e;
+
   --board-size: min(75vh, calc(100vw - 410px), 660px);
 }
 

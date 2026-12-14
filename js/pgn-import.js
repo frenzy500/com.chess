@@ -14,6 +14,7 @@ function normalizeImportedVariantName(raw) {
   if (s.includes('premove')) return 'premove';
   if (s.includes('laser')) return 'laser';
   if (s.includes('teleport')) return 'teleport';
+  if (s.includes('rewind')) return 'rewind';
   return null;
 }
 
@@ -240,6 +241,17 @@ function resolveSanOrUciToken(state, rawToken) {
     return freshLegal.find((m) => m.isTeleport && m.to.r === tr && m.to.c === tc) || null;
   }
 
+  // 3c. Rewind Chess SAN (e.g. Qh5~d1, Qh5x~d1, e5~e2, e5x~e4, or legacy <- / ~>)
+  const rwM = token.match(/^([KQRBN])?([a-h])([1-8])(x)?(?:~>|~|<-)(x)?([a-h])([1-8])$/);
+  if (rwM && state.variant === 'rewind') {
+    const fr = 8 - Number(rwM[3]);
+    const fc = rwM[2].charCodeAt(0) - 97;
+    const tr = 8 - Number(rwM[7]);
+    const tc = rwM[6].charCodeAt(0) - 97;
+    const freshLegal = getLegalMovesForSquare(state, fr, fc);
+    return freshLegal.find((m) => m.isRewind && m.to.r === tr && m.to.c === tc) || null;
+  }
+
   // 4. Standard / Cannibal / Variant SAN: e.g. e4, exd5, Nf3, Nbxd7, R1a3, Qd1xf3, a8=Q, e8Q
   let promo = null;
   let core = token;
@@ -424,6 +436,11 @@ function parsePgnToState(pgnText, preferredVariant = null) {
   // Auto-detect Teleport Chess if any teleport token (-> or =>) is present and variant wasn't locked
   if (!headerVariant && !preferredVariant && tokens.some((t) => /^[KQRBN][a-h][1-8](?:->|=>)[a-h][1-8]/.test(t.replace(/^\d+\.+/, '')))) {
     variant = 'teleport';
+  }
+
+  // Auto-detect Rewind Chess if any rewind token (~, ~>, or <-) is present and variant wasn't locked
+  if (!headerVariant && !preferredVariant && tokens.some((t) => /^[KQRBN]?[a-h][1-8]x?(?:~>|~|<-)x?[a-h][1-8]/.test(t.replace(/^\d+\.+/, '')))) {
+    variant = 'rewind';
   }
 
   let res = replayPgnTokensOnVariant(tokens, variant, startFen, headers);

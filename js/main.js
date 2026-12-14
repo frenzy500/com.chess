@@ -214,6 +214,12 @@ function cacheDom() {
   dom.teleportChoiceBackdrop = document.getElementById('teleport-choice-backdrop');
   dom.teleportChoiceMenu = document.getElementById('teleport-choice-menu');
 
+  dom.rewindVfxLayer = document.getElementById('rewind-vfx-layer');
+  dom.rewindHud = document.getElementById('rewind-hud');
+  dom.rewindSides = document.getElementById('rewind-sides');
+  dom.rewindDangerToggle = document.getElementById('rewind-danger-toggle');
+  dom.rewindEventBanner = document.getElementById('rewind-event-banner');
+
   dom.diceBar = document.getElementById('dice-bar');
   dom.diceAutoRollToggle = document.getElementById('dice-autoroll-toggle');
   dom.diceFeltWell = document.getElementById('dice-felt-well');
@@ -1199,6 +1205,13 @@ function initUI() {
       setDiceAutoRoll(Boolean(e.target?.checked));
     });
   }
+  if (dom.rewindDangerToggle) {
+    dom.rewindDangerToggle.addEventListener('change', (e) => {
+      if (typeof setRewindShowMinefield === 'function') {
+        setRewindShowMinefield(Boolean(e.target?.checked));
+      }
+    });
+  }
   if (dom.diceRollBtn) {
     dom.diceRollBtn.addEventListener('click', () => executeDiceRollRequest());
   }
@@ -1410,6 +1423,8 @@ if (typeof module !== 'undefined' && module.exports) {
     applyMove,
     tryMakeMove,
     tryMakeDrop,
+    computePositionKey,
+    isSquareAttacked,
     isInCheck,
     computeDisplayElo,
     sanitizePlayerName,
@@ -1544,6 +1559,21 @@ if (typeof module !== 'undefined' && module.exports) {
     getTeleporterStatusForSide,
     executeTeleportOnBoard,
     generateTeleportLegalMovesForSquare,
-    pickBotTeleportExitSq
+    pickBotTeleportExitSq,
+    isRewindChessState,
+    rewindSqToIdx,
+    rewindIdxToSq,
+    createInitialRewindGrid,
+    cloneRewindGrid,
+    addRewindHistorySq,
+    applyMoveToRewindGrid,
+    isSquareAttackedByRewind,
+    computeRewindMinefieldMap,
+    getRewindMetaAt,
+    countRemainingRewinds,
+    generateRewindLegalMovesForSquare,
+    computeRewindPositionKeyPart,
+    serializeRewindGridCompact,
+    hydrateRewindGrid
   };
 }

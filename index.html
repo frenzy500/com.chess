@@ -7,15 +7,16 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <title>Chess — Instant Multiplayer Chess</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23739552'/%3E%3Crect x='4' y='4' width='12' height='12' rx='1' fill='%23ebecd0'/%3E%3Crect x='16' y='16' width='12' height='12' rx='1' fill='%23ebecd0'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/base.css?v=20261214e">
-  <link rel="stylesheet" href="css/board.css?v=20261214e">
-  <link rel="stylesheet" href="css/sidebar.css?v=20261214e">
-  <link rel="stylesheet" href="css/chat.css?v=20261214e">
-  <link rel="stylesheet" href="css/editor.css?v=20261214e">
-  <link rel="stylesheet" href="css/analysis.css?v=20261214e">
-  <link rel="stylesheet" href="css/laser.css?v=20261214e">
-  <link rel="stylesheet" href="css/teleport.css?v=20261214e">
-  <link rel="stylesheet" href="css/responsive.css?v=20261214e">
+  <link rel="stylesheet" href="css/base.css?v=20261214f">
+  <link rel="stylesheet" href="css/board.css?v=20261214f">
+  <link rel="stylesheet" href="css/sidebar.css?v=20261214f">
+  <link rel="stylesheet" href="css/chat.css?v=20261214f">
+  <link rel="stylesheet" href="css/editor.css?v=20261214f">
+  <link rel="stylesheet" href="css/analysis.css?v=20261214f">
+  <link rel="stylesheet" href="css/laser.css?v=20261214f">
+  <link rel="stylesheet" href="css/teleport.css?v=20261214f">
+  <link rel="stylesheet" href="css/rewind.css?v=20261214f">
+  <link rel="stylesheet" href="css/responsive.css?v=20261214f">
 </head>
 <body>
   <!-- Inline Vector Icon Sprite (Font Awesome 6 Free Solid CC-BY-4.0 & Game-Icons CC-BY-3.0) -->
@@ -76,6 +77,13 @@
       <ellipse cx="6.2" cy="12" rx="3.4" ry="7.2" fill="none" stroke="currentColor" stroke-width="2.1"/>
       <ellipse cx="17.8" cy="12" rx="3.4" ry="7.2" fill="none" stroke="currentColor" stroke-width="2.1" stroke-dasharray="3.2 2.2"/>
       <path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M8.5 12h7.6M13.5 9.2 16.3 12l-2.8 2.8"/>
+    </symbol>
+
+    <!-- Rewind Chess: Counter-Clockwise Time Rewind Dial & Clock Hands -->
+    <symbol id="icon-variant-rewind" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M3.5 12a8.5 8.5 0 1 0 2.5-6.05L3.5 8.5"/>
+      <path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M3.5 3.8v4.7h4.7"/>
+      <path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M12 7.5v4.8l3.2 2"/>
     </symbol>
 
     <!-- UI Utility Icons (Lucide ISC) -->
@@ -193,6 +201,9 @@
             <!-- Teleport Chess Portal Rings, Directional Beam & Warp Burst Layer -->
             <div class="teleport-vfx-layer" id="teleport-vfx-layer" aria-hidden="true"></div>
 
+            <!-- Rewind Chess Minefield Overlay, Piece History Trails & Reverse-Warp Burst Layer -->
+            <div class="rewind-vfx-layer" id="rewind-vfx-layer" aria-hidden="true"></div>
+
             <!-- Pawn Promotion Chooser -->
             <div class="promotion-backdrop hidden" id="promotion-backdrop">
               <div class="promotion-menu" id="promotion-menu" role="dialog" aria-label="Choose promotion piece"></div>
@@ -297,6 +308,22 @@
           </div>
           <div class="teleport-sides" id="teleport-sides"></div>
           <div class="teleport-event-banner" id="teleport-event-banner">Pick a secret Exit Square before Move 1.</div>
+        </div>
+
+        <!-- Rewind Chess Live Charges & Minefield HUD -->
+        <div class="rewind-hud hidden" id="rewind-hud" role="region" aria-label="Rewind Chess status">
+          <div class="rewind-hud-head">
+            <span class="rewind-hud-title-wrap">
+              <svg width="14" height="14" aria-hidden="true"><use href="#icon-variant-rewind"></use></svg>
+              <span>Rewind Chess</span>
+            </span>
+          </div>
+          <div class="rewind-sides" id="rewind-sides"></div>
+          <label class="rewind-toggle-row" for="rewind-danger-toggle">
+            <input type="checkbox" id="rewind-danger-toggle" checked>
+            <span>Enemy Rewind Threats</span>
+          </label>
+          <div class="rewind-event-banner" id="rewind-event-banner">1 Rewind per piece • Unused past squares attack the enemy King.</div>
         </div>
       </div>
 
@@ -615,6 +642,14 @@
               <span class="variant-card-title">Teleport</span>
               <span class="variant-info-dot" data-variant-info="teleport" role="button" tabindex="0" aria-label="About Teleport Chess rules">i</span>
             </button>
+
+            <button type="button" class="variant-btn" data-variant="rewind">
+              <span class="variant-icon-badge" data-variant="rewind" aria-hidden="true">
+                <svg class="variant-glyph"><use href="#icon-variant-rewind"></use></svg>
+              </span>
+              <span class="variant-card-title">Rewind</span>
+              <span class="variant-info-dot" data-variant-info="rewind" role="button" tabindex="0" aria-label="About Rewind Chess rules">i</span>
+            </button>
           </div>
 
           <div class="preset-row" id="preset-row">
@@ -760,6 +795,12 @@
               </span>
               <span class="variant-card-title">Teleport</span>
             </button>
+            <button type="button" class="variant-btn" data-variant="rewind">
+              <span class="variant-icon-badge" data-variant="rewind" aria-hidden="true">
+                <svg class="variant-glyph"><use href="#icon-variant-rewind"></use></svg>
+              </span>
+              <span class="variant-card-title">Rewind</span>
+            </button>
           </div>
 
           <div class="bot-elo-box">
@@ -902,6 +943,7 @@
               <button type="button" class="editor-chip" data-variant="premove">Premove</button>
               <button type="button" class="editor-chip" data-variant="laser">Laser</button>
               <button type="button" class="editor-chip" data-variant="teleport">Teleport</button>
+              <button type="button" class="editor-chip" data-variant="rewind">Rewind</button>
             </div>
           </div>
 
@@ -1048,6 +1090,14 @@
             </span>
             <span class="variant-card-title">Teleport Chess</span>
             <span class="variant-info-dot" data-variant-info="teleport" role="button" tabindex="0" aria-label="About Teleport Chess rules">i</span>
+          </button>
+
+          <button type="button" class="variant-btn" data-variant="rewind">
+            <span class="variant-icon-badge" data-variant="rewind" aria-hidden="true">
+              <svg class="variant-glyph"><use href="#icon-variant-rewind"></use></svg>
+            </span>
+            <span class="variant-card-title">Rewind Chess</span>
+            <span class="variant-info-dot" data-variant-info="rewind" role="button" tabindex="0" aria-label="About Rewind Chess rules">i</span>
           </button>
         </div>
       </section>
@@ -1208,6 +1258,11 @@
             <span>Teleport</span>
             <span class="variant-info-dot variant-info-dot-sm" data-variant-info="teleport" role="button" tabindex="0" aria-label="About Teleport Chess rules">i</span>
           </button>
+          <button type="button" class="local-variant-btn" data-variant="rewind">
+            <svg class="variant-mini-glyph" aria-hidden="true"><use href="#icon-variant-rewind"></use></svg>
+            <span>Rewind</span>
+            <span class="variant-info-dot variant-info-dot-sm" data-variant-info="rewind" role="button" tabindex="0" aria-label="About Rewind Chess rules">i</span>
+          </button>
         </div>
         <div class="controls-row" id="local-controls">
           <button type="button" class="btn btn-secondary" id="reset-local-btn">Reset Board</button>
@@ -1265,6 +1320,7 @@
           <option value="premove">Premove Chess</option>
           <option value="laser">Laser Chess</option>
           <option value="teleport">Teleport Chess</option>
+          <option value="rewind">Rewind Chess</option>
         </select>
       </div>
       <textarea
@@ -1296,32 +1352,34 @@
     src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"
     onerror="var s=document.createElement('script');s.src='https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';document.head.appendChild(s);"
   ></script>
-  <script src="js/variants.js?v=20261214e"></script>
-  <script src="js/schrodinger.js?v=20261214e"></script>
-  <script src="js/premove-chess.js?v=20261214e"></script>
-  <script src="js/laser-chess.js?v=20261214e"></script>
-  <script src="js/teleport-chess.js?v=20261214e"></script>
-  <script src="js/engine.js?v=20261214e"></script>
-  <script src="js/bot-search.js?v=20261214e"></script>
-  <script src="js/pgn-import.js?v=20261214e"></script>
-  <script src="js/audio.js?v=20261214e"></script>
-  <script src="js/pieces.js?v=20261214e"></script>
-  <script src="js/state.js?v=20261214e"></script>
-  <script src="js/network-codec.js?v=20261214e"></script>
-  <script src="js/network-transport.js?v=20261214e"></script>
-  <script src="js/network-session.js?v=20261214e"></script>
-  <script src="js/ui-premoves.js?v=20261214e"></script>
-  <script src="js/ui-input.js?v=20261214e"></script>
-  <script src="js/ui-board.js?v=20261214e"></script>
-  <script src="js/ui-dice.js?v=20261214e"></script>
-  <script src="js/ui-schrodinger.js?v=20261214e"></script>
-  <script src="js/ui-laser.js?v=20261214e"></script>
-  <script src="js/ui-teleport.js?v=20261214e"></script>
-  <script src="js/ui-chat.js?v=20261214e"></script>
-  <script src="js/ui-panels.js?v=20261214e"></script>
-  <script src="js/bot-controller.js?v=20261214e"></script>
-  <script src="js/laser-controller.js?v=20261214e"></script>
-  <script src="js/analysis-controller.js?v=20261214e"></script>
-  <script src="js/main.js?v=20261214e"></script>
+  <script src="js/variants.js?v=20261214f"></script>
+  <script src="js/schrodinger.js?v=20261214f"></script>
+  <script src="js/premove-chess.js?v=20261214f"></script>
+  <script src="js/laser-chess.js?v=20261214f"></script>
+  <script src="js/teleport-chess.js?v=20261214f"></script>
+  <script src="js/rewind-chess.js?v=20261214f"></script>
+  <script src="js/engine.js?v=20261214f"></script>
+  <script src="js/bot-search.js?v=20261214f"></script>
+  <script src="js/pgn-import.js?v=20261214f"></script>
+  <script src="js/audio.js?v=20261214f"></script>
+  <script src="js/pieces.js?v=20261214f"></script>
+  <script src="js/state.js?v=20261214f"></script>
+  <script src="js/network-codec.js?v=20261214f"></script>
+  <script src="js/network-transport.js?v=20261214f"></script>
+  <script src="js/network-session.js?v=20261214f"></script>
+  <script src="js/ui-premoves.js?v=20261214f"></script>
+  <script src="js/ui-input.js?v=20261214f"></script>
+  <script src="js/ui-board.js?v=20261214f"></script>
+  <script src="js/ui-dice.js?v=20261214f"></script>
+  <script src="js/ui-schrodinger.js?v=20261214f"></script>
+  <script src="js/ui-laser.js?v=20261214f"></script>
+  <script src="js/ui-teleport.js?v=20261214f"></script>
+  <script src="js/ui-rewind.js?v=20261214f"></script>
+  <script src="js/ui-chat.js?v=20261214f"></script>
+  <script src="js/ui-panels.js?v=20261214f"></script>
+  <script src="js/bot-controller.js?v=20261214f"></script>
+  <script src="js/laser-controller.js?v=20261214f"></script>
+  <script src="js/analysis-controller.js?v=20261214f"></script>
+  <script src="js/main.js?v=20261214f"></script>
 </body>
 </html>

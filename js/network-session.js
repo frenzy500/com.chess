@@ -494,7 +494,12 @@ function handleHostIncomingData(data) {
       const latestFrame = gameState.historyFrames[gameState.historyFrames.length - 1];
       const hideBlindAnim =
         getVariantDef(gameState).premoveChess && gameState.status === 'playing';
-      if (!hideBlindAnim && !latestFrame?.meta?.fizzled && !latestFrame?.meta?.isTeleport) {
+      if (
+        !hideBlindAnim &&
+        !latestFrame?.meta?.fizzled &&
+        !latestFrame?.meta?.isTeleport &&
+        !latestFrame?.meta?.isRewind
+      ) {
         queueSlideAnimationFromFrame(latestFrame);
       }
     }
@@ -859,6 +864,7 @@ function handleGuestIncomingData(data) {
         const allowAnim =
           !latestFrame?.meta?.fizzled &&
           !latestFrame?.meta?.isTeleport &&
+          !latestFrame?.meta?.isRewind &&
           (!moverWasMe || !drag.justDroppedMove || Boolean(latestFrame?.meta?.intercepted));
         if (allowAnim) {
           queueSlideAnimationFromFrame(latestFrame);

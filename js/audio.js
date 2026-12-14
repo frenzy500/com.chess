@@ -344,6 +344,38 @@ function playSound(kind) {
       playWoodTap(ctx, t + 0.06, 130, 920, 0.16, 0.055);
       break;
     }
+    case 'rewind': {
+      // Crisp reverse-time tape sweep (high-to-low-to-snap crystalline chime + wooden thock)
+      const rev = ctx.createOscillator();
+      rev.type = 'triangle';
+      rev.frequency.setValueAtTime(1120, t);
+      rev.frequency.exponentialRampToValueAtTime(340, t + 0.12);
+      rev.frequency.exponentialRampToValueAtTime(760, t + 0.22);
+      const revGain = ctx.createGain();
+      revGain.gain.setValueAtTime(0.001, t);
+      revGain.gain.linearRampToValueAtTime(0.18, t + 0.02);
+      revGain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      rev.connect(revGain);
+      revGain.connect(ctx.destination);
+      rev.start(t);
+      rev.stop(t + 0.26);
+
+      const chime = ctx.createOscillator();
+      chime.type = 'sine';
+      chime.frequency.setValueAtTime(1560, t + 0.02);
+      chime.frequency.exponentialRampToValueAtTime(880, t + 0.18);
+      const chimeGain = ctx.createGain();
+      chimeGain.gain.setValueAtTime(0.001, t + 0.02);
+      chimeGain.gain.linearRampToValueAtTime(0.09, t + 0.05);
+      chimeGain.gain.exponentialRampToValueAtTime(0.001, t + 0.21);
+      chime.connect(chimeGain);
+      chimeGain.connect(ctx.destination);
+      chime.start(t + 0.02);
+      chime.stop(t + 0.23);
+
+      playWoodTap(ctx, t + 0.07, 150, 980, 0.15, 0.05);
+      break;
+    }
     default:
       break;
   }
@@ -362,6 +394,10 @@ function playMoveFeedbackSound(prevState, nextState, isMyMove) {
   }
   if (meta?.isTeleport) {
     playSound('teleport');
+    return;
+  }
+  if (meta?.isRewind) {
+    playSound('rewind');
     return;
   }
 

@@ -235,6 +235,9 @@ function clearBoardTransientUI() {
   if (typeof resetTeleportRuntimeVisuals === 'function') {
     resetTeleportRuntimeVisuals();
   }
+  if (typeof resetRewindRuntimeVisuals === 'function') {
+    resetRewindRuntimeVisuals();
+  }
   resetResignConfirm();
   pendingSlideAnim = null;
   secretPickCol = null;
@@ -564,6 +567,7 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
       const allowAnim =
         !latestFrame?.meta?.fizzled &&
         !latestFrame?.meta?.isTeleport &&
+        !latestFrame?.meta?.isRewind &&
         (!viaDrag || Boolean(latestFrame?.meta?.intercepted));
       if (allowAnim) {
         queueSlideAnimationFromFrame(latestFrame);
@@ -609,6 +613,7 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
       const allowAnim =
         !latestFrame?.meta?.fizzled &&
         !latestFrame?.meta?.isTeleport &&
+        !latestFrame?.meta?.isRewind &&
         (!viaDrag || Boolean(latestFrame?.meta?.intercepted));
       if (allowAnim) {
         queueSlideAnimationFromFrame(latestFrame);
@@ -688,6 +693,7 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
       const allowAnim =
         !latestFrame?.meta?.fizzled &&
         !latestFrame?.meta?.isTeleport &&
+        !latestFrame?.meta?.isRewind &&
         (!viaDrag || Boolean(latestFrame?.meta?.intercepted));
       if (allowAnim) {
         queueSlideAnimationFromFrame(latestFrame);
@@ -768,7 +774,7 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
       drag.justDroppedMove = Boolean(viaDrag);
 
       const latestGuestFrame = gameState.historyFrames[gameState.historyFrames.length - 1];
-      if (!viaDrag && !latestGuestFrame?.meta?.isTeleport) {
+      if (!viaDrag && !latestGuestFrame?.meta?.isTeleport && !latestGuestFrame?.meta?.isRewind) {
         queueSlideAnimationFromFrame(latestGuestFrame);
       }
       if (fromPremove && typeof setTimeout === 'function') {

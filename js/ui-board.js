@@ -97,7 +97,8 @@ function renderBoard() {
         prev.isCapture = prev.isCapture || Boolean(m.captureSq);
         prev.isTeleport = prev.isTeleport || Boolean(m.isTeleport);
         prev.isTeleportSwap = prev.isTeleportSwap || Boolean(m.isTeleportSwap);
-        prev.hasNormal = prev.hasNormal || !m.isTeleport;
+        prev.isRewind = prev.isRewind || Boolean(m.isRewind);
+        prev.hasNormal = prev.hasNormal || (!m.isTeleport && !m.isRewind);
       } else {
         legalMap.set(k, {
           isCapture: Boolean(m.captureSq),
@@ -105,7 +106,8 @@ function renderBoard() {
           isSpeculativeRecapture: Boolean(m.isSpeculativeRecapture),
           isTeleport: Boolean(m.isTeleport),
           isTeleportSwap: Boolean(m.isTeleportSwap),
-          hasNormal: !m.isTeleport
+          isRewind: Boolean(m.isRewind),
+          hasNormal: !m.isTeleport && !m.isRewind
         });
       }
     }
@@ -359,6 +361,11 @@ function renderBoard() {
           indicator.className = info.isTeleportSwap
             ? 'legal-ring teleport-ring teleport-swap-ring'
             : 'legal-ring teleport-ring';
+        } else if (info.isRewind) {
+          indicator.className =
+            info.isCapture || Boolean(code)
+              ? 'legal-ring rewind-ring rewind-capture-ring'
+              : 'legal-ring rewind-ring';
         } else if (info.isSpeculativeRecapture) {
           indicator.className = 'legal-ring speculative-ring';
         } else if (info.isSpeculative) {
@@ -1367,6 +1374,7 @@ function renderAll() {
   if (typeof renderSchrodingerBar === 'function') renderSchrodingerBar();
   if (typeof renderLaserHud === 'function') renderLaserHud();
   if (typeof renderTeleportHud === 'function') renderTeleportHud();
+  if (typeof renderRewindHud === 'function') renderRewindHud();
   renderPremoveChessUI();
   renderPlayerBars();
   renderStatusAndControls();
@@ -1410,6 +1418,8 @@ function stepHistoryTo(targetPly) {
       playSound('turnPass');
     } else if (frame?.meta?.isTeleport) {
       playSound('teleport');
+    } else if (frame?.meta?.isRewind) {
+      playSound('rewind');
     } else if (frame?.meta?.laserGrade?.lasered) {
       if (typeof coachLaserVisual !== 'undefined') {
         coachLaserVisual.replayFlashPly = clamped;
@@ -1441,6 +1451,8 @@ function stepHistoryTo(targetPly) {
       playSound('turnPass');
     } else if (undoneFrame?.meta?.isTeleport) {
       playSound('teleport');
+    } else if (undoneFrame?.meta?.isRewind) {
+      playSound('rewind');
     } else {
       queueSlideAnimationFromFrame(undoneFrame, true);
       playSound('moveSelf');

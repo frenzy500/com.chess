@@ -11,6 +11,7 @@ importScripts(
   'schrodinger.js' + querySuffix,
   'premove-chess.js' + querySuffix,
   'teleport-chess.js' + querySuffix,
+  'rewind-chess.js' + querySuffix,
   'engine.js' + querySuffix,
   'bot-search.js' + querySuffix
 );
@@ -774,7 +775,7 @@ self.onmessage = async function (e) {
                     FILES[result.move.to.c] +
                     (8 - result.move.to.r) +
                     (result.move.promotion || '') +
-                    (result.move.isTeleport ? 't' : ''),
+                    (result.move.isTeleport ? 't' : result.move.isRewind ? 'w' : ''),
                   score: result.evalCp || 0
                 }
               ]

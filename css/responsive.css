@@ -200,6 +200,12 @@
     color: var(--var-teleport-fg);
   }
 
+  .mobile-variant-pill[data-variant="rewind"] {
+    background: var(--var-rewind-bg);
+    border-color: var(--var-rewind-border);
+    color: var(--var-rewind-fg);
+  }
+
   .mobile-variant-pill .variant-glyph {
     width: 14px;
     height: 14px;

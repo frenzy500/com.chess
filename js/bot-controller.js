@@ -1,7 +1,7 @@
 /* Unified Bot Match Controller: Tier-1 Stockfish WASM (UCI) + Tier-2 Variant Worker */
 'use strict';
 
-const BOT_ASSET_QUERY = '?v=20261214e';
+const BOT_ASSET_QUERY = '?v=20261214f';
 
 function isBotModeActive() {
   return net.mode === 'bot' && Boolean(botRuntime.active);
@@ -480,7 +480,12 @@ function commitBotResolvedMove(reqId, move, meta = {}) {
       const latestFrame = gameState.historyFrames[gameState.historyFrames.length - 1];
       const hideBlindAnim =
         getVariantDef(gameState).premoveChess && gameState.status === 'playing';
-      if (!hideBlindAnim && !latestFrame?.meta?.fizzled && !latestFrame?.meta?.isTeleport) {
+      if (
+        !hideBlindAnim &&
+        !latestFrame?.meta?.fizzled &&
+        !latestFrame?.meta?.isTeleport &&
+        !latestFrame?.meta?.isRewind
+      ) {
         queueSlideAnimationFromFrame(latestFrame);
       }
     }

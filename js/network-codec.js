@@ -83,7 +83,7 @@ function isValidCoordKey(str) {
 
 function sanitizeSAN(str) {
   if (typeof str !== 'string') return '';
-  return str.replace(/[^A-Za-z0-9+#=\-O@?>\/ ]/g, '').slice(0, 14);
+  return str.replace(/[^A-Za-z0-9+#=\-O@?>~\/ ]/g, '').slice(0, 14);
 }
 
 function sanitizeLastMoveObj(lm) {
@@ -102,7 +102,8 @@ function sanitizeLastMoveObj(lm) {
     to,
     isDrop: Boolean(lm.isDrop),
     dropType,
-    isTeleport: Boolean(lm.isTeleport)
+    isTeleport: Boolean(lm.isTeleport),
+    isRewind: Boolean(lm.isRewind)
   };
 }
 
@@ -242,6 +243,7 @@ function serializeAuthoritativeState(state, tailFrameLimit = 0) {
   const isSch = variant === 'schrodinger';
   const isLaser = variant === 'laser';
   const isTeleport = variant === 'teleport';
+  const isRewind = variant === 'rewind';
 
   return {
     variant,
@@ -281,6 +283,7 @@ function serializeAuthoritativeState(state, tailFrameLimit = 0) {
     schrodinger: isSch ? cloneSchrodingerMeta(state.schrodinger) : null,
     laser: isLaser ? cloneLaserMeta(state.laser) : null,
     teleporters: isTeleport && state.teleporters ? cloneTeleportersMeta(state.teleporters) : null,
+    rewind: isRewind && state.rewind ? serializeRewindGridCompact(state.rewind) : null,
     historyFrames: framesToSend.map((f) => {
       const out = {
         board: f.board,
@@ -297,6 +300,7 @@ function serializeAuthoritativeState(state, tailFrameLimit = 0) {
       if (isSch && f.schrodinger) out.schrodinger = cloneSchrodingerMeta(f.schrodinger);
       if (isLaser && f.laser) out.laser = cloneLaserMeta(f.laser);
       if (isTeleport && f.teleporters) out.teleporters = cloneTeleportersMeta(f.teleporters);
+      if (isRewind && f.rewind) out.rewind = serializeRewindGridCompact(f.rewind);
       return out;
     })
   };
@@ -752,6 +756,7 @@ function validateAndHydrateState(raw) {
         schrodinger: cleanVariant === 'schrodinger' ? cleanSchrodingerObj(f.schrodinger) : null,
         laser: cleanVariant === 'laser' ? cloneLaserMeta(f.laser) || createInitialLaserMeta() : null,
         teleporters: cleanVariant === 'teleport' ? cleanTeleportersObj(f.teleporters) : null,
+        rewind: cleanVariant === 'rewind' ? hydrateRewindGrid(f.rewind, fb) : null,
         fogVisible:
           isFogMasked && Array.isArray(f.fogVisible)
             ? f.fogVisible.slice(0, 64).filter(isValidCoordKey)
@@ -854,7 +859,8 @@ function validateAndHydrateState(raw) {
                   (f.meta.swappedCode[0] === 'w' || f.meta.swappedCode[0] === 'b') &&
                   Object.prototype.hasOwnProperty.call(PIECE_DEFS, f.meta.swappedCode.slice(1))
                     ? f.meta.swappedCode
-                    : null
+                    : null,
+                isRewind: Boolean(f.meta.isRewind)
               }
             : null
       });
@@ -915,7 +921,8 @@ function validateAndHydrateState(raw) {
     dice: cleanVariant === 'dice' ? cleanDiceObj(raw.dice) : null,
     schrodinger: cleanVariant === 'schrodinger' ? cleanSchrodingerObj(raw.schrodinger) : null,
     laser: cleanVariant === 'laser' ? cloneLaserMeta(raw.laser) || createInitialLaserMeta() : null,
-    teleporters: cleanVariant === 'teleport' ? cleanTeleportersObj(raw.teleporters) : null
+    teleporters: cleanVariant === 'teleport' ? cleanTeleportersObj(raw.teleporters) : null,
+    rewind: cleanVariant === 'rewind' ? hydrateRewindGrid(raw.rewind, cleanBoard) : null
   };
 
   if (hydrated.historyFrames.length === 0) {
