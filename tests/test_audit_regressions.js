@@ -315,6 +315,7 @@ function createAppSandbox() {
       getProjectedPremoveState,
       playSound,
       submitPlayerMove,
+      setMobileTab,
       handleBoardPointerDown: typeof handleBoardPointerDown === 'function' ? handleBoardPointerDown : null
     };
   `
@@ -707,4 +708,42 @@ assert(!/function\s+cloneRewindCell\b/.test(js), 'Dead cloneRewindCell must be r
   assert.strictEqual(sidebar.scrollTop, 0, 'goHome() must reset #sidebar.scrollTop to 0');
 }
 
-console.log('test_audit_regressions: all 10 regression groups passed!');
+// ---------------------------------------------------------------------------
+// 11. Mobile Touch Scrolling (no sidebar scroll trap or blanket board lock)
+// ---------------------------------------------------------------------------
+{
+  assert(
+    /\.board\s*\{[^}]*touch-action:\s*pan-y\s*;/s.test(css),
+    '.board must allow vertical page scrolling (touch-action: pan-y) on non-draggable squares'
+  );
+  assert(
+    /\.square\.movable\s*\{[^}]*touch-action:\s*none\s*;/s.test(css),
+    '.square.movable must keep touch-action: none for smooth piece dragging'
+  );
+  assert(
+    /\.square\.editor-square\s*\{[^}]*touch-action:\s*none\s*;/s.test(css),
+    '.square.editor-square must keep touch-action: none in board editor'
+  );
+  assert(
+    /@media\s*\(max-width:\s*900px\)[\s\S]*\.sidebar\s*\{[^}]*overflow:\s*visible\s*;[^}]*overscroll-behavior:\s*auto\s*;/s.test(
+      css
+    ),
+    'Mobile .sidebar must clear overflow-y:auto and overscroll-behavior:contain so touch scrolling chains to page'
+  );
+
+  const { api } = createAppSandbox();
+  api.setMobileTab('variants');
+  assert.strictEqual(
+    api.getDom().sidebar.dataset.mobileTab,
+    'variants',
+    'setMobileTab("variants") must activate variants tab'
+  );
+  api.setMobileTab('play');
+  assert.strictEqual(
+    api.getDom().sidebar.dataset.mobileTab,
+    'play',
+    'setMobileTab("play") must switch back to play tab'
+  );
+}
+
+console.log('test_audit_regressions: all 11 regression groups passed!');

@@ -391,6 +391,17 @@
     height: auto;
     min-height: 0;
     max-height: none;
+    overflow: visible;
+    overscroll-behavior: auto;
+  }
+
+  .move-list,
+  .chat-messages {
+    overscroll-behavior: auto;
+  }
+
+  body.mobile-tab-variants .square.movable {
+    touch-action: pan-y;
   }
 
   /* Hide duplicate desktop header/status/footer/tabs inside sidebar on mobile */

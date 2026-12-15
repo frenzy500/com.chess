@@ -69,12 +69,12 @@ function scrollBoardIntoViewOnMobile() {
   }
 }
 
-function scrollElementIntoViewOnMobile(el) {
+function scrollElementIntoViewOnMobile(el, block = 'start') {
   if (isMobileViewport() && el && typeof el.scrollIntoView === 'function') {
     try {
-      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      el.scrollIntoView({ behavior: 'smooth', block });
     } catch (_) {
-      el.scrollIntoView(false);
+      el.scrollIntoView(block === 'start');
     }
   }
 }
@@ -126,6 +126,9 @@ function setMobileTab(tabName) {
   const valid = ['play', 'variants', 'moves', 'chat'].includes(tabName) ? tabName : 'play';
   if (dom.sidebar) {
     dom.sidebar.dataset.mobileTab = valid;
+  }
+  if (typeof document !== 'undefined' && document.body && document.body.classList) {
+    document.body.classList.toggle('mobile-tab-variants', valid === 'variants');
   }
   if (dom.mobileTabs) {
     for (const btn of dom.mobileTabs.querySelectorAll('.mobile-tab-btn')) {

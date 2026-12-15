@@ -460,7 +460,11 @@ function initUI() {
     dom.mobileTabs.addEventListener('click', (e) => {
       const btn = e.target.closest('.mobile-tab-btn');
       if (!btn) return;
-      setMobileTab(btn.dataset.tab);
+      const tab = btn.dataset.tab;
+      setMobileTab(tab);
+      if (tab === 'variants' || tab === 'chat') {
+        scrollElementIntoViewOnMobile(dom.sidebar, 'start');
+      }
     });
   }
 
@@ -473,16 +477,14 @@ function initUI() {
   if (dom.mobileChatPill) {
     dom.mobileChatPill.addEventListener('click', () => {
       setMobileTab('chat');
-      scrollElementIntoViewOnMobile(dom.sidebar);
+      scrollElementIntoViewOnMobile(dom.sidebar, 'start');
     });
   }
 
   if (dom.mobileVariantPill) {
     dom.mobileVariantPill.addEventListener('click', () => {
       setMobileTab('variants');
-      if (dom.sidebar && typeof dom.sidebar.scrollIntoView === 'function') {
-        dom.sidebar.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }
+      scrollElementIntoViewOnMobile(dom.sidebar, 'start');
     });
   }
 
@@ -532,6 +534,7 @@ function initUI() {
         syncSetupPanelUI();
         renderAll();
         if (typeof preEvaluateLaserPositionIfNeeded === 'function') preEvaluateLaserPositionIfNeeded(gameState);
+        setMobileTab('play');
         scrollBoardIntoViewOnMobile();
       }
     });
@@ -554,6 +557,7 @@ function initUI() {
     setMobileTab('play');
     syncSetupPanelUI();
     renderAll();
+    scrollElementIntoViewOnMobile(dom.gameBox, 'start');
   });
 
   const exitSetupToLocal = () => {
@@ -578,12 +582,14 @@ function initUI() {
     dom.openBotSetupBtn.addEventListener('click', () => {
       setMobileTab('play');
       openBotSetupPanel(false);
+      scrollElementIntoViewOnMobile(dom.gameBox, 'start');
     });
   }
   if (dom.mobPlayBotBtn) {
     dom.mobPlayBotBtn.addEventListener('click', () => {
       setMobileTab('play');
       openBotSetupPanel(false);
+      scrollElementIntoViewOnMobile(dom.gameBox, 'start');
     });
   }
   if (dom.botSetupBackBtn) {
@@ -1030,9 +1036,7 @@ function initUI() {
         syncSetupPanelUI();
         renderAll();
       }
-      if (dom.gameBox && typeof dom.gameBox.scrollIntoView === 'function') {
-        dom.gameBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }
+      scrollElementIntoViewOnMobile(dom.gameBox, 'start');
     });
   }
 

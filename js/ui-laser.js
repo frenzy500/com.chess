@@ -1,7 +1,7 @@
 /* Laser Chess Live HUD, Coach Dual Eye-Laser System & Chess.com Classification Badges */
 'use strict';
 
-const COACH_ASSET_QUERY = '?v=20261214g';
+const COACH_ASSET_QUERY = '?v=20261214h';
 const COACH_FUNNY_HOLD_MS = 1000;
 const COACH_MISSED_KING_LINE = 'what the fuck are you doing';
 const COACH_DRAW_CLASH_DURATIONS = Object.freeze({
