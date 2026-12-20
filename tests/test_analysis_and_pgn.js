@@ -657,15 +657,28 @@ async function runAsyncAnalysisRegressionTests() {
             { uci: 'e1d1', move: m2, evalCp: -29000, mateIn: -1, pvUcis: ['e1d1'], pvSans: ['Rd1'], pvText: 'Rd1' }
           ]
         }, gameState);
+        // Simulate grabbing/selecting a piece while continuous deepening (analyzing=true) is still in flight!
+        analysisState.lastAnalyzedKey = computeAnalysisPositionKey(gameState, viewPly);
+        analysisState.analyzing = true;
+        const reqBeforeGrab = analysisState.reqId;
+        selectSquare(7, 4);
+        renderAll();
         return {
           arrowGroups: dom.boardArrows.children,
-          lineRows: dom.analysisLines.children
+          lineRows: dom.analysisLines.children,
+          reqBeforeGrab,
+          reqAfterGrab: analysisState.reqId,
+          linesAfterGrab: analysisState.lines.length,
+          bestArrowAfterGrab: analysisState.bestArrow
         };
       }
     };
     `
   );
   const svgRes = svgBox.__svgApi.testArrows();
+  assert.strictEqual(svgRes.reqAfterGrab, svgRes.reqBeforeGrab, 'Grabbing a piece while deepening must NEVER cancel/restart analysis reqId');
+  assert.strictEqual(svgRes.linesAfterGrab, 2, 'Grabbing a piece while deepening must NEVER wipe already-calculated PV lines');
+  assert(svgRes.bestArrowAfterGrab, 'Grabbing a piece while deepening must NEVER wipe best-move arrow');
   assert.strictEqual(svgRes.arrowGroups.length, 2, 'Renders both #2 and #1 arrows in SVG overlay');
   const secondPoly = svgRes.arrowGroups[0].children[0];
   const bestPoly = svgRes.arrowGroups[1].children[0];

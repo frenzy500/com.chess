@@ -2,7 +2,7 @@
  * Full Chess.com 11-Tier Game Review & Secret "lol" Live Arrows */
 'use strict';
 
-const ANALYSIS_ASSET_QUERY = '?v=20261215b';
+const ANALYSIS_ASSET_QUERY = '?v=20261215c';
 
 const REVIEW_TIER_STYLES = Object.freeze({
   book: { label: 'Book', symbol: 'B', bg: '#a88865', ring: '#7b6246', color: '#ffffff' },
@@ -388,7 +388,11 @@ function computeAnalysisPositionKey(state, plyIndex) {
         ? `|D:${state.dice.rolled ? '1' : '0'}:${Array.isArray(state.dice.values) ? state.dice.values.join(',') : '-'}:${state.dice.noLegalMoves ? 'N' : 'Y'}`
         : '|D:none'
       : '';
-  return `${state.variant}|${plyIndex}|${state.status}|${computePositionKey(state)}${diceKey}`;
+  const tpPickKey =
+    state.variant === 'teleport' && state.status === 'teleport_pick'
+      ? `|TP:${state.teleporters?.w?.picked ? '1' : '0'}${state.teleporters?.b?.picked ? '1' : '0'}`
+      : '';
+  return `${state.variant}|${plyIndex}|${state.status}|${computePositionKey(state)}${diceKey}${tpPickKey}`;
 }
 
 function computeBoardTurnSig(state) {
@@ -1196,8 +1200,9 @@ function triggerLiveAnalysisIfNeeded() {
 
   const state = buildStateAtPly(viewPly);
   const posKey = computeAnalysisPositionKey(state, viewPly);
-  if (posKey === analysisState.lastAnalyzedKey && !analysisState.analyzing) {
-    renderAnalysisUI();
+  // Never interrupt, reset, or wipe an active or completed analysis for the exact same position
+  // (e.g., when grabbing/selecting a piece, flipping the board, or refreshing UI while deepening!).
+  if (posKey === analysisState.lastAnalyzedKey) {
     return;
   }
   analysisState.lastAnalyzedKey = posKey;
@@ -1381,6 +1386,7 @@ function triggerLiveAnalysisIfNeeded() {
   }
 
   if (analysisState.debounceTimer) clearTimeout(analysisState.debounceTimer);
+  stopAnalysisWorkers();
   const reqId = ++analysisState.reqId;
   analysisState.analyzing = true;
   analysisState.lines = [];
@@ -1737,8 +1743,10 @@ async function runFullGameReview() {
 
   if (analysisState.review.running) {
     analysisState.review.running = false;
+    analysisState.lastAnalyzedKey = '';
     stopAnalysisWorkers();
     renderAnalysisUI();
+    triggerLiveAnalysisIfNeeded();
     return;
   }
 
