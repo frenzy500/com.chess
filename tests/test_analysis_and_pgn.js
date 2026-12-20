@@ -453,6 +453,80 @@ async function runAsyncAnalysisRegressionTests() {
   assert.strictEqual(klRes.lines.length, 0);
 
   console.log('5. PASS: UCI readyok stale-line guard, SAN +/# notation, dual arrows, kingless guard & mobile scroll fix verified!');
+
+  // ---------------------------------------------------------------------------
+  // 6. Dice Analysis Key Sync, Trapdoor Analysis Routing, 11-Tier Review & Non-Destructive Line Explorer
+  // ---------------------------------------------------------------------------
+  // 6A. Trapdoor routes to Apex Trapdoor
+  assert.strictEqual(engine.getAnalysisEngineKind('trapdoor'), 'apex');
+  assert.strictEqual(engine.getAnalysisEngineDisplayName('trapdoor'), 'Apex Trapdoor');
+
+  // 6B. Dice Chess computeAnalysisPositionKey MUST change when dice are rolled!
+  const diceSt = engine.createInitialState('dice');
+  const kUnrolled = engine.computeAnalysisPositionKey(diceSt, 0);
+  engine.setDiceRoll(diceSt, 2, 5);
+  const kRolled1 = engine.computeAnalysisPositionKey(diceSt, 0);
+  engine.setDiceRoll(diceSt, 1, 3);
+  const kRolled2 = engine.computeAnalysisPositionKey(diceSt, 0);
+  assert.notStrictEqual(kUnrolled, kRolled1, 'Rolling dice must invalidate unrolled analysis key');
+  assert.notStrictEqual(kRolled1, kRolled2, 'Different dice rolls must produce distinct analysis keys');
+
+  // 6C. 11-Tier Chess.com Move Review classification across all tiers
+  assert.strictEqual(engine.classifyReviewMoveRich({ ply: 5, variant: 'trapdoor', legalCount: 1, beforeWin: 50, afterWin: 50, winDrop: 0, secondGap: 0, isBestMove: true }).tag, 'forced');
+  assert.strictEqual(engine.classifyReviewMoveRich({ ply: 2, variant: 'standard', legalCount: 20, beforeWin: 52, afterWin: 51, winDrop: 1, secondGap: 1, isBestMove: false, isBookOpening: true }).tag, 'book');
+  assert.strictEqual(engine.classifyReviewMoveRich({ ply: 14, variant: 'trapdoor', legalCount: 25, beforeWin: 55, afterWin: 72, winDrop: 0, secondGap: 14, isBestMove: true, isSacrifice: true }).tag, 'brilliant');
+  assert.strictEqual(engine.classifyReviewMoveRich({ ply: 18, variant: 'cannibal', legalCount: 20, beforeWin: 60, afterWin: 60, winDrop: 0, secondGap: 15, isBestMove: true, isSacrifice: false }).tag, 'great');
+  assert.strictEqual(engine.classifyReviewMoveRich({ ply: 12, variant: 'trapdoor', legalCount: 20, beforeWin: 55, afterWin: 55, winDrop: 0.2, secondGap: 2, isBestMove: true }).tag, 'best');
+  assert.strictEqual(engine.classifyReviewMoveRich({ ply: 12, variant: 'trapdoor', legalCount: 20, beforeWin: 55, afterWin: 53, winDrop: 2.0, secondGap: 2, isBestMove: false }).tag, 'excellent');
+  assert.strictEqual(engine.classifyReviewMoveRich({ ply: 12, variant: 'trapdoor', legalCount: 20, beforeWin: 55, afterWin: 50, winDrop: 4.5, secondGap: 2, isBestMove: false }).tag, 'good');
+  assert.strictEqual(engine.classifyReviewMoveRich({ ply: 12, variant: 'trapdoor', legalCount: 20, beforeWin: 55, afterWin: 46, winDrop: 9.0, secondGap: 2, isBestMove: false }).tag, 'inaccuracy');
+  assert.strictEqual(engine.classifyReviewMoveRich({ ply: 12, variant: 'trapdoor', legalCount: 20, beforeWin: 55, afterWin: 40, winDrop: 15.0, secondGap: 2, isBestMove: false }).tag, 'mistake');
+  assert.strictEqual(engine.classifyReviewMoveRich({ ply: 12, variant: 'trapdoor', legalCount: 20, beforeWin: 80, afterWin: 60, winDrop: 20.0, secondGap: 2, isBestMove: false, missedMate: true }).tag, 'miss');
+  assert.strictEqual(engine.classifyReviewMoveRich({ ply: 12, variant: 'trapdoor', legalCount: 20, beforeWin: 55, afterWin: 20, winDrop: 35.0, secondGap: 2, isBestMove: false }).tag, 'blunder');
+
+  // 6D. Interactive Line Explorer: branch at historical ply, play PV prefix, then Back to Main Line restores exact original game!
+  const branchBox = runAppInContext(
+    {
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      setInterval: () => 0,
+      clearInterval: () => {},
+      performance: { now: () => Date.now() },
+      document: undefined,
+      window: undefined
+    },
+    `
+    globalThis.__brApi = {
+      load: (pgn) => {
+        const p = parseFenOrPgnInput(pgn);
+        gameState = p.state;
+        viewPly = gameState.moveHistory.length;
+        net.mode = 'local';
+        analysisState.enabled = true;
+      },
+      step: (ply) => { viewPly = ply; },
+      playPv: (ln, idx) => playAnalysisPvPrefix(ln, idx),
+      exitBranch: () => exitAnalysisVariation(),
+      getState: () => gameState,
+      getViewPly: () => viewPly,
+      hasBranch: () => Boolean(analysisState.branchOrigin)
+    };
+    `
+  );
+  const br = branchBox.__brApi;
+  br.load('1. e4 e5 2. Nf3 Nc6 3. Bb5 a6');
+  assert.strictEqual(br.getState().moveHistory.length, 6);
+  br.step(2); // After 1. e4 e5
+  const played = br.playPv({ pvUcis: ['f1c4', 'g8f6', 'd2d3'], evalCp: 25, mateIn: null }, 2);
+  assert.strictEqual(played, true, 'Playing 3-ply PV prefix from ply 2 succeeds');
+  assert.strictEqual(br.hasBranch(), true, 'Variation branch snapshot recorded');
+  assert.deepStrictEqual(Array.from(br.getState().moveHistory), ['e4', 'e5', 'Bc4', 'Nf6', 'd3']);
+  assert.strictEqual(br.exitBranch(), true, 'Back to Main Line succeeds');
+  assert.strictEqual(br.hasBranch(), false, 'Branch cleared after exit');
+  assert.deepStrictEqual(Array.from(br.getState().moveHistory), ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6'], 'Original 6-ply main line restored completely untouched');
+  assert.strictEqual(br.getViewPly(), 2, 'View ply restored to branch origin ply');
+
+  console.log('6. PASS: Dice analysis sync, Trapdoor routing, 11-tier Chess.com Review & Interactive Line Explorer verified!');
 }
 
 runAsyncAnalysisRegressionTests()

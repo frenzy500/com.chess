@@ -195,6 +195,8 @@ impl Searcher {
             let s0 = if board.secret_rev[WHITE] { 64 } else { board.secret_sq[WHITE] as usize };
             let s1 = if board.secret_rev[BLACK] { 64 } else { board.secret_sq[BLACK] as usize };
             h ^= s0.wrapping_mul(1009) ^ s1.wrapping_mul(65537);
+        } else if board.variant == VARIANT_TRAPDOOR {
+            h ^= (board.trap_plies_left as usize).wrapping_mul(131071);
         }
         board.side * CORR_SIZE + (h & CORR_MASK)
     }
@@ -285,6 +287,14 @@ impl Searcher {
             Move::NONE
         };
         let cannibal = is_self_capture_variant(board.variant);
+        let td_pre_drop = board.variant == VARIANT_TRAPDOOR && board.trap_plies_left > 0;
+        let td_plies = board.trap_plies_left;
+        let enemy_k = board.king_sq(us ^ 1);
+        let enemy_rim_esc = if td_pre_drop && enemy_k < 64 && ((1u64 << enemy_k) & OUTER_RING_BB) != 0 {
+            king_attacks(enemy_k) & INNER_6X6_BB
+        } else {
+            0u64
+        };
 
         for i in 0..list.len {
             let mv = list.moves[i];
@@ -358,6 +368,36 @@ impl Searcher {
                 if !prev2_mv.is_none() {
                     h += self.get_conthist(prev2_pc, prev2_mv.to(), att_pc, to) / 2;
                 }
+                if td_pre_drop {
+                    let from_rim = (OUTER_RING_BB & (1u64 << from)) != 0;
+                    let to_inner = (INNER_6X6_BB & (1u64 << to)) != 0;
+                    if raw_att == KING {
+                        if from_rim && to_inner {
+                            h += if td_plies <= 6 {
+                                420_000
+                            } else if td_plies <= 12 {
+                                150_000
+                            } else {
+                                45_000
+                            };
+                        } else if !from_rim && !to_inner && td_plies <= 6 {
+                            h -= 320_000;
+                        }
+                    } else if from_rim && to_inner && td_plies <= 10 {
+                        let evac_boost = match raw_att {
+                            QUEEN => 185_000,
+                            ROOK => 130_000,
+                            BISHOP | KNIGHT => 85_000,
+                            _ => 12_000,
+                        };
+                        h += if td_plies <= 4 { evac_boost } else { evac_boost / 2 };
+                    } else if !from_rim && !to_inner && td_plies <= 4 {
+                        h -= 90_000;
+                    }
+                    if enemy_rim_esc != 0 && (enemy_rim_esc & (1u64 << to)) != 0 && td_plies <= 8 {
+                        h += 55_000;
+                    }
+                }
                 scores[i] = h;
             }
         }
@@ -391,10 +431,15 @@ impl Searcher {
 
         let us = board.side;
         let them = us ^ 1;
-        if !board.has_king(us) {
+        let has_us_k = board.has_king(us);
+        let has_them_k = board.has_king(them);
+        if !has_us_k && !has_them_k {
+            return 0;
+        }
+        if !has_us_k {
             return -MATE_SCORE + ply as i32;
         }
-        if !board.has_king(them) {
+        if !has_them_k {
             return MATE_SCORE - ply as i32;
         }
         if ply >= MAX_PLY - 2 {
@@ -505,7 +550,10 @@ impl Searcher {
             }
 
             let undo = board.make_move(mv);
-            if !royal_cap && board.in_check(us) {
+            let td_dropped = board.variant == VARIANT_TRAPDOOR
+                && undo.trap_plies_left == 1
+                && board.trap_plies_left == 0;
+            if !royal_cap && !td_dropped && board.in_check(us) {
                 board.unmake_move(mv, &undo);
                 continue;
             }
@@ -566,10 +614,15 @@ impl Searcher {
 
         let us = board.side;
         let them = us ^ 1;
-        if !board.has_king(us) {
+        let has_us_k = board.has_king(us);
+        let has_them_k = board.has_king(them);
+        if !has_us_k && !has_them_k {
+            return 0;
+        }
+        if !has_us_k {
             return -MATE_SCORE + ply as i32;
         }
-        if !board.has_king(them) {
+        if !has_them_k {
             return MATE_SCORE - ply as i32;
         }
 
@@ -663,7 +716,13 @@ impl Searcher {
         }
 
         // 3. Whole-Node Pruning
-        if !PV && !in_check && excluded.is_none() {
+        let td_near_drop = board.variant == VARIANT_TRAPDOOR
+            && board.trap_plies_left > 0
+            && board.trap_plies_left <= 6;
+        let td_imminent_drop = board.variant == VARIANT_TRAPDOOR
+            && board.trap_plies_left > 0
+            && board.trap_plies_left <= 2;
+        if !PV && !in_check && excluded.is_none() && !td_near_drop {
             // 3a. Reverse Futility Pruning (RFP)
             if depth <= 8 && eval < MATE_THRESHOLD {
                 let rfp_margin = 70 * depth - if improving { 24 } else { 0 };
@@ -686,12 +745,13 @@ impl Searcher {
             // 3c. Null-Move Pruning (NMP)
             if allow_null
                 && !royal_cap
+                && !(board.variant == VARIANT_TRAPDOOR && board.trap_plies_left > 0 && board.trap_plies_left <= 8)
                 && depth >= 3
                 && eval >= beta
                 && board.non_pawn_material(us) != 0
             {
                 let r = 3 + depth / 3 + ((eval - beta) / 200).min(3);
-                let (prev_ep, prev_hash) = board.make_null_move();
+                let (prev_ep, prev_hash, prev_td) = board.make_null_move();
                 self.stack[ply].mv = Move::NONE;
                 self.stack[ply].moved_piece = 6;
                 let nmp_score = -self.negamax::<false>(
@@ -703,7 +763,7 @@ impl Searcher {
                     false,
                     !cut_node,
                 );
-                board.unmake_null_move(prev_ep, prev_hash);
+                board.unmake_null_move(prev_ep, prev_hash, prev_td);
 
                 if self.stopped {
                     return 0;
@@ -749,7 +809,10 @@ impl Searcher {
                     }
                     let moved_pc = (board.mailbox[mv.from()] as usize).min(5);
                     let undo = board.make_move(mv);
-                    if !royal_cap && board.in_check(us) {
+                    let td_dropped = board.variant == VARIANT_TRAPDOOR
+                        && undo.trap_plies_left == 1
+                        && board.trap_plies_left == 0;
+                    if !royal_cap && !td_dropped && board.in_check(us) {
                         board.unmake_move(mv, &undo);
                         continue;
                     }
@@ -866,8 +929,8 @@ impl Searcher {
             };
             let is_check_self = is_self_cap && (mv.is_promo() || Self::self_cap_gives_check(board, mv));
 
-            // 6. Move-Loop Pruning
-            if ply > 0 && best_score > -MATE_THRESHOLD && !PV && !in_check {
+            // 6. Move-Loop Pruning (disabled during imminent Trapdoor drop so King/piece rescues are never pruned!)
+            if ply > 0 && best_score > -MATE_THRESHOLD && !PV && !in_check && !td_imminent_drop {
                 let lmp_limit = if improving {
                     3 + depth * depth
                 } else {
@@ -929,15 +992,24 @@ impl Searcher {
                 }
             }
 
+            let td_evac_move = board.variant == VARIANT_TRAPDOOR
+                && board.trap_plies_left > 0
+                && board.trap_plies_left <= 8
+                && (OUTER_RING_BB & (1u64 << from)) != 0
+                && (INNER_6X6_BB & (1u64 << to)) != 0;
+
             let undo = board.make_move(mv);
-            if !royal_cap && board.in_check(us) {
+            let td_dropped = board.variant == VARIANT_TRAPDOOR
+                && undo.trap_plies_left == 1
+                && board.trap_plies_left == 0;
+            if !royal_cap && !td_dropped && board.in_check(us) {
                 board.unmake_move(mv, &undo);
                 continue;
             }
             legal_moves += 1;
 
-            let gives_check = !royal_cap && board.in_check(them);
-            if extension == 0 && gives_check && ply < MAX_PLY - 6 {
+            let gives_check = !royal_cap && board.has_king(them) && board.in_check(them);
+            if extension == 0 && (gives_check || td_dropped) && ply < MAX_PLY - 6 {
                 extension = 1;
             }
 
@@ -966,8 +1038,8 @@ impl Searcher {
                     if !improving {
                         r += 1;
                     }
-                    if gives_check || is_check_self {
-                        r -= 1;
+                    if gives_check || is_check_self || td_evac_move || td_dropped {
+                        r -= 2;
                     }
                     if move_score >= 860_000 {
                         r -= 1;

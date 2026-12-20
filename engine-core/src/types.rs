@@ -24,6 +24,15 @@ pub const VARIANT_DICE: u8 = 3;
 pub const VARIANT_FOG: u8 = 4;
 pub const VARIANT_PREMOVE: u8 = 5;
 pub const VARIANT_SCHRODINGER: u8 = 6;
+pub const VARIANT_TRAPDOOR: u8 = 7;
+
+pub const TRAPDOOR_DROP_PLY: u8 = 24;
+pub const OUTER_RING_BB: u64 = 0xFF81_8181_8181_81FF;
+pub const INNER_6X6_BB: u64 = !OUTER_RING_BB;
+pub const INNER_CORE_4X4_BB: u64 = 0x0000_3C3C_3C3C_0000;
+pub const INNER_CENTER_2X2_BB: u64 = 0x0000_0018_1800_0000;
+pub const INNER_CORNERS_6X6_BB: u64 = (1u64 << 9) | (1u64 << 14) | (1u64 << 49) | (1u64 << 54);
+pub const INNER_EDGE_6X6_BB: u64 = INNER_6X6_BB & !INNER_CORE_4X4_BB;
 
 pub const CASTLE_WK: u8 = 1;
 pub const CASTLE_WQ: u8 = 2;

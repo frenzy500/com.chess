@@ -7,16 +7,17 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <title>Chess — Instant Multiplayer Chess</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23739552'/%3E%3Crect x='4' y='4' width='12' height='12' rx='1' fill='%23ebecd0'/%3E%3Crect x='16' y='16' width='12' height='12' rx='1' fill='%23ebecd0'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/base.css?v=20261214h">
-  <link rel="stylesheet" href="css/board.css?v=20261214h">
-  <link rel="stylesheet" href="css/sidebar.css?v=20261214h">
-  <link rel="stylesheet" href="css/chat.css?v=20261214h">
-  <link rel="stylesheet" href="css/editor.css?v=20261214h">
-  <link rel="stylesheet" href="css/analysis.css?v=20261214h">
-  <link rel="stylesheet" href="css/laser.css?v=20261214h">
-  <link rel="stylesheet" href="css/teleport.css?v=20261214h">
-  <link rel="stylesheet" href="css/rewind.css?v=20261214h">
-  <link rel="stylesheet" href="css/responsive.css?v=20261214h">
+  <link rel="stylesheet" href="css/base.css?v=20261215a">
+  <link rel="stylesheet" href="css/board.css?v=20261215a">
+  <link rel="stylesheet" href="css/sidebar.css?v=20261215a">
+  <link rel="stylesheet" href="css/chat.css?v=20261215a">
+  <link rel="stylesheet" href="css/editor.css?v=20261215a">
+  <link rel="stylesheet" href="css/analysis.css?v=20261215a">
+  <link rel="stylesheet" href="css/laser.css?v=20261215a">
+  <link rel="stylesheet" href="css/teleport.css?v=20261215a">
+  <link rel="stylesheet" href="css/rewind.css?v=20261215a">
+  <link rel="stylesheet" href="css/trapdoor.css?v=20261215a">
+  <link rel="stylesheet" href="css/responsive.css?v=20261215a">
 </head>
 <body>
   <!-- Inline Vector Icon Sprite (Font Awesome 6 Free Solid CC-BY-4.0 & Game-Icons CC-BY-3.0) -->
@@ -84,6 +85,13 @@
       <path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M3.5 12a8.5 8.5 0 1 0 2.5-6.05L3.5 8.5"/>
       <path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M3.5 3.8v4.7h4.7"/>
       <path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M12 7.5v4.8l3.2 2"/>
+    </symbol>
+
+    <!-- Trapdoor Chess: Falling Outer Ring & Inner 6x6 Safe Arena -->
+    <symbol id="icon-variant-trapdoor" viewBox="0 0 24 24">
+      <rect x="2.5" y="2.5" width="19" height="19" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3.2 2.4" opacity="0.72"/>
+      <rect x="7" y="7" width="10" height="10" rx="1.4" fill="none" stroke="currentColor" stroke-width="2.2"/>
+      <path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M12 9.2v5.6M9.8 12.8 12 15l2.2-2.2"/>
     </symbol>
 
     <!-- UI Utility Icons (Lucide ISC) -->
@@ -203,6 +211,12 @@
 
             <!-- Rewind Chess Minefield Overlay, Piece History Trails & Reverse-Warp Burst Layer -->
             <div class="rewind-vfx-layer" id="rewind-vfx-layer" aria-hidden="true"></div>
+
+            <!-- Trapdoor Chess Outer-Ring Collapse Shockwave, Falling Pieces & 6x6 Arena Frame -->
+            <div class="trapdoor-vfx-layer" id="trapdoor-vfx-layer" aria-hidden="true"></div>
+
+            <!-- All-Variant Move Review Classification Badges Layer -->
+            <div class="review-badge-layer" id="review-badge-layer" aria-hidden="true"></div>
 
             <!-- Pawn Promotion Chooser -->
             <div class="promotion-backdrop hidden" id="promotion-backdrop">
@@ -324,6 +338,22 @@
             <span>Enemy Rewind Threats</span>
           </label>
           <div class="rewind-event-banner" id="rewind-event-banner">1 Rewind per piece • Unused past squares attack the enemy King.</div>
+        </div>
+
+        <!-- Trapdoor Chess Live Move-12 Countdown & King Safety HUD -->
+        <div class="trapdoor-hud hidden" id="trapdoor-hud" role="region" aria-label="Trapdoor Chess status">
+          <div class="trapdoor-hud-head">
+            <span class="trapdoor-hud-title-wrap">
+              <svg width="14" height="14" aria-hidden="true"><use href="#icon-variant-trapdoor"></use></svg>
+              <span>Trapdoor</span>
+            </span>
+            <span class="trapdoor-countdown-badge" id="trapdoor-countdown-badge">Drop in 12 moves</span>
+          </div>
+          <div class="trapdoor-progress-track" aria-hidden="true">
+            <div class="trapdoor-progress-fill" id="trapdoor-progress-fill"></div>
+          </div>
+          <div class="trapdoor-sides" id="trapdoor-sides"></div>
+          <div class="trapdoor-event-banner" id="trapdoor-event-banner">Outer ring drops after Black's 12th move — move your King inside!</div>
         </div>
       </div>
 
@@ -650,6 +680,14 @@
               <span class="variant-card-title">Rewind</span>
               <span class="variant-info-dot" data-variant-info="rewind" role="button" tabindex="0" aria-label="About Rewind Chess rules">i</span>
             </button>
+
+            <button type="button" class="variant-btn" data-variant="trapdoor">
+              <span class="variant-icon-badge" data-variant="trapdoor" aria-hidden="true">
+                <svg class="variant-glyph"><use href="#icon-variant-trapdoor"></use></svg>
+              </span>
+              <span class="variant-card-title">Trapdoor</span>
+              <span class="variant-info-dot" data-variant-info="trapdoor" role="button" tabindex="0" aria-label="About Trapdoor Chess rules">i</span>
+            </button>
           </div>
 
           <div class="preset-row" id="preset-row">
@@ -801,6 +839,12 @@
               </span>
               <span class="variant-card-title">Rewind</span>
             </button>
+            <button type="button" class="variant-btn" data-variant="trapdoor">
+              <span class="variant-icon-badge" data-variant="trapdoor" aria-hidden="true">
+                <svg class="variant-glyph"><use href="#icon-variant-trapdoor"></use></svg>
+              </span>
+              <span class="variant-card-title">Trapdoor</span>
+            </button>
           </div>
 
           <div class="bot-elo-box">
@@ -944,6 +988,7 @@
               <button type="button" class="editor-chip" data-variant="laser">Laser</button>
               <button type="button" class="editor-chip" data-variant="teleport">Teleport</button>
               <button type="button" class="editor-chip" data-variant="rewind">Rewind</button>
+              <button type="button" class="editor-chip" data-variant="trapdoor">Trapdoor</button>
             </div>
           </div>
 
@@ -1099,6 +1144,14 @@
             <span class="variant-card-title">Rewind Chess</span>
             <span class="variant-info-dot" data-variant-info="rewind" role="button" tabindex="0" aria-label="About Rewind Chess rules">i</span>
           </button>
+
+          <button type="button" class="variant-btn" data-variant="trapdoor">
+            <span class="variant-icon-badge" data-variant="trapdoor" aria-hidden="true">
+              <svg class="variant-glyph"><use href="#icon-variant-trapdoor"></use></svg>
+            </span>
+            <span class="variant-card-title">Trapdoor Chess</span>
+            <span class="variant-info-dot" data-variant-info="trapdoor" role="button" tabindex="0" aria-label="About Trapdoor Chess rules">i</span>
+          </button>
         </div>
       </section>
 
@@ -1151,6 +1204,11 @@
             <button type="button" class="analysis-close-btn" id="analysis-close-btn" title="Close Analysis Mode" aria-label="Close Analysis">&times;</button>
           </div>
         </div>
+        <div class="analysis-branch-bar hidden" id="analysis-branch-bar">
+          <span class="analysis-branch-label" id="analysis-branch-label">Exploring line</span>
+          <button type="button" class="btn btn-secondary btn-xs" id="analysis-branch-back-btn">Back to Main Line</button>
+        </div>
+        <div class="analysis-review-card hidden" id="analysis-review-card"></div>
         <div class="analysis-lines" id="analysis-lines"></div>
         <div class="analysis-accuracy-row hidden" id="analysis-accuracy-row">
           <div class="acc-box white"><span>White Acc</span><strong id="analysis-white-acc">--</strong></div>
@@ -1263,6 +1321,11 @@
             <span>Rewind</span>
             <span class="variant-info-dot variant-info-dot-sm" data-variant-info="rewind" role="button" tabindex="0" aria-label="About Rewind Chess rules">i</span>
           </button>
+          <button type="button" class="local-variant-btn" data-variant="trapdoor">
+            <svg class="variant-mini-glyph" aria-hidden="true"><use href="#icon-variant-trapdoor"></use></svg>
+            <span>Trapdoor</span>
+            <span class="variant-info-dot variant-info-dot-sm" data-variant-info="trapdoor" role="button" tabindex="0" aria-label="About Trapdoor Chess rules">i</span>
+          </button>
         </div>
         <div class="controls-row" id="local-controls">
           <button type="button" class="btn btn-secondary" id="reset-local-btn">Reset Board</button>
@@ -1321,6 +1384,7 @@
           <option value="laser">Laser Chess</option>
           <option value="teleport">Teleport Chess</option>
           <option value="rewind">Rewind Chess</option>
+          <option value="trapdoor">Trapdoor Chess</option>
         </select>
       </div>
       <textarea
@@ -1352,34 +1416,36 @@
     src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"
     onerror="var s=document.createElement('script');s.src='https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';document.head.appendChild(s);"
   ></script>
-  <script src="js/variants.js?v=20261214h"></script>
-  <script src="js/schrodinger.js?v=20261214h"></script>
-  <script src="js/premove-chess.js?v=20261214h"></script>
-  <script src="js/laser-chess.js?v=20261214h"></script>
-  <script src="js/teleport-chess.js?v=20261214h"></script>
-  <script src="js/rewind-chess.js?v=20261214h"></script>
-  <script src="js/engine.js?v=20261214h"></script>
-  <script src="js/bot-search.js?v=20261214h"></script>
-  <script src="js/pgn-import.js?v=20261214h"></script>
-  <script src="js/audio.js?v=20261214h"></script>
-  <script src="js/pieces.js?v=20261214h"></script>
-  <script src="js/state.js?v=20261214h"></script>
-  <script src="js/network-codec.js?v=20261214h"></script>
-  <script src="js/network-transport.js?v=20261214h"></script>
-  <script src="js/network-session.js?v=20261214h"></script>
-  <script src="js/ui-premoves.js?v=20261214h"></script>
-  <script src="js/ui-input.js?v=20261214h"></script>
-  <script src="js/ui-board.js?v=20261214h"></script>
-  <script src="js/ui-dice.js?v=20261214h"></script>
-  <script src="js/ui-schrodinger.js?v=20261214h"></script>
-  <script src="js/ui-laser.js?v=20261214h"></script>
-  <script src="js/ui-teleport.js?v=20261214h"></script>
-  <script src="js/ui-rewind.js?v=20261214h"></script>
-  <script src="js/ui-chat.js?v=20261214h"></script>
-  <script src="js/ui-panels.js?v=20261214h"></script>
-  <script src="js/bot-controller.js?v=20261214h"></script>
-  <script src="js/laser-controller.js?v=20261214h"></script>
-  <script src="js/analysis-controller.js?v=20261214h"></script>
-  <script src="js/main.js?v=20261214h"></script>
+  <script src="js/variants.js?v=20261215a"></script>
+  <script src="js/schrodinger.js?v=20261215a"></script>
+  <script src="js/premove-chess.js?v=20261215a"></script>
+  <script src="js/laser-chess.js?v=20261215a"></script>
+  <script src="js/teleport-chess.js?v=20261215a"></script>
+  <script src="js/rewind-chess.js?v=20261215a"></script>
+  <script src="js/trapdoor-chess.js?v=20261215a"></script>
+  <script src="js/engine.js?v=20261215a"></script>
+  <script src="js/bot-search.js?v=20261215a"></script>
+  <script src="js/pgn-import.js?v=20261215a"></script>
+  <script src="js/audio.js?v=20261215a"></script>
+  <script src="js/pieces.js?v=20261215a"></script>
+  <script src="js/state.js?v=20261215a"></script>
+  <script src="js/network-codec.js?v=20261215a"></script>
+  <script src="js/network-transport.js?v=20261215a"></script>
+  <script src="js/network-session.js?v=20261215a"></script>
+  <script src="js/ui-premoves.js?v=20261215a"></script>
+  <script src="js/ui-input.js?v=20261215a"></script>
+  <script src="js/ui-board.js?v=20261215a"></script>
+  <script src="js/ui-dice.js?v=20261215a"></script>
+  <script src="js/ui-schrodinger.js?v=20261215a"></script>
+  <script src="js/ui-laser.js?v=20261215a"></script>
+  <script src="js/ui-teleport.js?v=20261215a"></script>
+  <script src="js/ui-rewind.js?v=20261215a"></script>
+  <script src="js/ui-trapdoor.js?v=20261215a"></script>
+  <script src="js/ui-chat.js?v=20261215a"></script>
+  <script src="js/ui-panels.js?v=20261215a"></script>
+  <script src="js/bot-controller.js?v=20261215a"></script>
+  <script src="js/laser-controller.js?v=20261215a"></script>
+  <script src="js/analysis-controller.js?v=20261215a"></script>
+  <script src="js/main.js?v=20261215a"></script>
 </body>
 </html>

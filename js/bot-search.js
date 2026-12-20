@@ -44,6 +44,7 @@ function getBotEngineName(variant, elo) {
   if (v === 'cannibal') return 'Apex Cannibal';
   if (v === 'teleport') return 'Apex Teleport';
   if (v === 'rewind') return 'Apex Rewind';
+  if (v === 'trapdoor') return 'Apex Trapdoor';
   return 'Apex Engine';
 }
 
@@ -399,6 +400,10 @@ function makeFastSearchState(state) {
       typeof cloneRewindGrid === 'function' && state.rewind
         ? cloneRewindGrid(state.rewind)
         : null,
+    trapdoor:
+      typeof cloneTrapdoorMeta === 'function' && state.trapdoor
+        ? cloneTrapdoorMeta(state.trapdoor)
+        : null,
     fogMasked: false,
     fogVisible: null,
     fogLegalMoves: null,
@@ -585,10 +590,29 @@ function applyFastSearchMove(state, move) {
 
   next.turn = enemyColor;
 
-  if (vDef.royalCaptureWins && capturedType && PIECE_DEFS[capturedType]?.isRoyal) {
+  if ((vDef.royalCaptureWins || vDef.trapdoorChess) && capturedType && PIECE_DEFS[capturedType]?.isRoyal) {
     next.status = 'king_captured';
     next.winner = turnColor;
     next.inCheck = false;
+  } else if (vDef.trapdoorChess && typeof executeTrapdoorDrop === 'function') {
+    if (!next.trapdoor) next.trapdoor = createInitialTrapdoorMeta();
+    next.trapdoor.justCollapsed = false;
+    if (!next.trapdoor.collapsed && next.trapdoor.pliesLeft > 0) {
+      if (next.trapdoor.pliesLeft === 1) {
+        const preInCheck = isInCheck(next, enemyColor);
+        const preMoves = preInCheck ? getAllLegalMoves(next, enemyColor) : null;
+        if (preInCheck && preMoves && preMoves.length === 0) {
+          next.status = 'checkmate';
+          next.winner = turnColor;
+          next.inCheck = true;
+        } else {
+          next.trapdoor.pliesLeft = 0;
+          executeTrapdoorDrop(next);
+        }
+      } else {
+        next.trapdoor.pliesLeft -= 1;
+      }
+    }
   } else if (vDef.diceChess) {
     // In deeper plies of Dice search, model unconstrained opponent reply (weighted in eval)
     next.dice = { values: [6, 6], rolled: true, isDoubles: true, noLegalMoves: false };
@@ -627,6 +651,9 @@ function computeFastHash(state) {
   if (state.variant === 'rewind' && state.rewind && typeof computeRewindPositionKeyPart === 'function') {
     h += '|R:' + computeRewindPositionKeyPart(state);
   }
+  if (state.variant === 'trapdoor' && state.trapdoor && typeof computeTrapdoorPositionKeyPart === 'function') {
+    h += '|TD:' + computeTrapdoorPositionKeyPart(state);
+  }
   return h;
 }
 
@@ -656,7 +683,12 @@ function moveToBotUci(m) {
 
 function evaluateFastState(state, povColor) {
   const vDef = getVariantDef(state);
-  if (state.status === 'king_captured' || state.status === 'checkmate' || state.status === 'no_moves') {
+  if (
+    state.status === 'king_captured' ||
+    state.status === 'checkmate' ||
+    state.status === 'no_moves' ||
+    state.status === 'trapdoor_king'
+  ) {
     if (state.winner === povColor) return 29000;
     if (state.winner) return -29000;
     return 0;
@@ -712,8 +744,48 @@ function evaluateFastState(state, povColor) {
     }
   }
 
+  if (!wKing && !bKing) return 0;
   if (!wKing) return povColor === 'w' ? -29000 : 29000;
   if (!bKing) return povColor === 'b' ? -29000 : 29000;
+
+  // Trapdoor Chess JS fallback evaluation (mirrors Rust WASM rim-survival & 6x6 strategy!)
+  if (vDef.trapdoorChess && state.trapdoor && typeof isOuterRingSquare === 'function') {
+    if (!state.trapdoor.collapsed && state.trapdoor.pliesLeft > 0) {
+      const plies = state.trapdoor.pliesLeft;
+      const wTurns = Math.floor((plies + (state.turn === 'w' ? 1 : 0)) / 2);
+      const bTurns = Math.floor((plies + (state.turn === 'b' ? 1 : 0)) / 2);
+      const wRimK = isOuterRingSquare(wKing.r, wKing.c);
+      const bRimK = isOuterRingSquare(bKing.r, bKing.c);
+      if (wRimK) score -= wTurns === 0 ? 18000 : wTurns <= 2 ? 420 : wTurns <= 5 ? 140 : 40;
+      else score += 45;
+      if (bRimK) score += bTurns === 0 ? 18000 : bTurns <= 2 ? 420 : bTurns <= 5 ? 140 : 40;
+      else score -= 45;
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          if (!isOuterRingSquare(r, c)) continue;
+          const code = board[r][c];
+          if (!code || getPieceType(code) === 'k') continue;
+          const v = BOT_PIECE_VAL[getPieceType(code)] || 100;
+          const pct = plies <= 4 ? 0.55 : plies <= 10 ? 0.28 : 0.1;
+          score += getPieceColor(code) === 'w' ? -Math.round(v * pct) : Math.round(v * pct);
+        }
+      }
+    } else if (state.trapdoor.collapsed) {
+      for (let r = 1; r <= 6; r++) {
+        for (let c = 1; c <= 6; c++) {
+          const code = board[r][c];
+          if (!code) continue;
+          const col = getPieceColor(code);
+          const pt = getPieceType(code);
+          const sgn = col === 'w' ? 1 : -1;
+          if (pt === 'n') score += sgn * 48;
+          else if (pt === 'p') {
+            if ((col === 'w' && r === 2) || (col === 'b' && r === 5)) score += sgn * 140;
+          }
+        }
+      }
+    }
+  }
 
   if (wBishops >= 2) score += 32;
   if (bBishops >= 2) score -= 32;
@@ -1075,19 +1147,40 @@ function runAlphaBetaSearch(rootState, options = {}) {
     if (getNowMs() >= deadline) break;
   }
 
+  const extractPvFromTt = (firstMove, maxLen = 7) => {
+    const ucis = [moveToBotUci(firstMove)];
+    let cur = applyFastSearchMove(rootFast, firstMove);
+    const seen = new Set();
+    for (let step = 1; step < maxLen && cur && cur.status === 'playing'; step++) {
+      const h = computeFastHash(cur);
+      if (seen.has(h)) break;
+      seen.add(h);
+      const entry = tt.get(h);
+      if (!entry || !entry.bestKey) break;
+      const legal = getAllLegalMoves(cur, cur.turn);
+      const nextMv = legal.find((lm) => getMoveIdKey(lm) === entry.bestKey);
+      if (!nextMv) break;
+      ucis.push(moveToBotUci(nextMv));
+      cur = applyFastSearchMove(cur, nextMv);
+    }
+    return ucis.join(' ');
+  };
+
   const chosen =
     multiPvCount > 1
       ? bestRootScored[0]
       : selectBotMoveByElo(bestRootScored, elo, options.rng || Math.random);
   const topCands = bestRootScored.slice(0, Math.max(3, multiPvCount)).map((x) => ({
     uci: moveToBotUci(x.move),
-    score: x.score
+    score: x.score,
+    pv: extractPvFromTt(x.move, 7)
   }));
   return {
     move: chosen ? chosen.move : rootMoves[0],
     evalCp: chosen ? chosen.score : 0,
     depth: completedDepth,
     nodes,
+    pv: topCands[0]?.pv || '',
     cands: topCands
   };
 }

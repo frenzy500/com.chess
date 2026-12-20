@@ -57,6 +57,7 @@ const variants = [
   { slug: 'laser', nameMatch: 'Laser Chess' },
   { slug: 'teleport', nameMatch: 'Teleport Chess' },
   { slug: 'rewind', nameMatch: 'Rewind Chess' },
+  { slug: 'trapdoor', nameMatch: 'Trapdoor Chess' }
 ];
 
 for (const v of variants) {
@@ -71,15 +72,17 @@ for (const v of variants) {
   assert(fs.existsSync(htmlPath), `Missing ${htmlPath}`);
   const html = fs.readFileSync(htmlPath, 'utf8');
   const expectedOgV =
-    v.slug === 'rewind'
-      ? '20261214f'
-      : v.slug === 'teleport'
-        ? '20261214e'
-        : v.slug === 'laser'
-          ? '20261209d'
-          : v.slug === 'premove'
-            ? '20261202a'
-            : '20261113g';
+    v.slug === 'trapdoor'
+      ? '20261215a'
+      : v.slug === 'rewind'
+        ? '20261214f'
+        : v.slug === 'teleport'
+          ? '20261214e'
+          : v.slug === 'laser'
+            ? '20261209d'
+            : v.slug === 'premove'
+              ? '20261202a'
+              : '20261113g';
   assert(html.includes(`<meta property="og:image" content="https://frenzy500.github.io/com.chess/assets/og/${v.slug}.jpg?v=${expectedOgV}">`), `${v.slug}.html points to its variant banner with cache-buster`);
   assert(html.includes('<meta property="og:image:width" content="1200">'), `${v.slug}.html declares width=1200`);
   assert(html.includes('<meta property="og:image:height" content="630">'), `${v.slug}.html declares height=630`);

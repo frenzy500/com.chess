@@ -106,6 +106,22 @@ function getVisibleSquaresForFrame(frame, viewerColor, liveStateFallback = null)
 }
 
 function canPlayerMovePiece(color) {
+  if (typeof isAnalysisExploreBoardActive === 'function' && isAnalysisExploreBoardActive()) {
+    const st = typeof getInteractiveExploreState === 'function' ? getInteractiveExploreState() : gameState;
+    if (!st || st.status !== 'playing') return false;
+    if (getVariantDef(st).diceChess) {
+      if (
+        !st.dice ||
+        st.dice.rolled === false ||
+        !Array.isArray(st.dice.values) ||
+        st.dice.noLegalMoves
+      ) {
+        return false;
+      }
+      if (st.dice.isDoubles) return color === 'w' || color === 'b';
+    }
+    return color === st.turn;
+  }
   if (!isViewingLive()) return false;
   if (gameState.status !== 'playing' || opponentDisconnected) return false;
   if (typeof isLaserResolvingNow === 'function' && isLaserResolvingNow()) return false;
@@ -230,6 +246,9 @@ function clearBoardTransientUI() {
   if (typeof resetRewindRuntimeVisuals === 'function') {
     resetRewindRuntimeVisuals();
   }
+  if (typeof resetTrapdoorRuntimeVisuals === 'function') {
+    resetTrapdoorRuntimeVisuals();
+  }
   resetResignConfirm();
   pendingSlideAnim = null;
   secretPickCol = null;
@@ -271,7 +290,13 @@ function selectSquare(r, c) {
   premoveTargets = [];
   selectedPocketType = null;
   selectedSq = { r, c };
-  selectedLegalMoves = getLegalMovesForSquare(gameState, r, c);
+  const st =
+    typeof isAnalysisExploreBoardActive === 'function' &&
+    isAnalysisExploreBoardActive() &&
+    typeof getInteractiveExploreState === 'function'
+      ? getInteractiveExploreState()
+      : gameState;
+  selectedLegalMoves = getLegalMovesForSquare(st, r, c);
 }
 
 function selectPocketPiece(dropType) {
@@ -280,7 +305,13 @@ function selectPocketPiece(dropType) {
   premoveTargets = [];
   selectedSq = null;
   selectedPocketType = dropType;
-  selectedLegalMoves = getLegalDropMoves(gameState, dropType, gameState.turn);
+  const st =
+    typeof isAnalysisExploreBoardActive === 'function' &&
+    isAnalysisExploreBoardActive() &&
+    typeof getInteractiveExploreState === 'function'
+      ? getInteractiveExploreState()
+      : gameState;
+  selectedLegalMoves = getLegalDropMoves(st, dropType, st.turn);
 }
 
 function selectPremoveOrigin(r, c) {
@@ -457,19 +488,27 @@ function openPromotionPicker(from, to, color, viaDrag, isPremove = false) {
 }
 
 function requestOrOpenPromotion(from, to, viaDrag = false) {
-  const legal = getLegalMovesForSquare(gameState, from.r, from.c).filter(
+  const exploring =
+    typeof isAnalysisExploreBoardActive === 'function' && isAnalysisExploreBoardActive();
+  const activeState =
+    exploring && typeof getInteractiveExploreState === 'function'
+      ? getInteractiveExploreState()
+      : gameState;
+  const legal = getLegalMovesForSquare(activeState, from.r, from.c).filter(
     (m) => m.to.r === to.r && m.to.c === to.c
   );
   if (legal.length === 0) {
-    const pinTrigger = checkSecretQueenPinInteraction(gameState, from, to);
-    if (pinTrigger) {
-      revealSecretQueen(gameState, pinTrigger.secretColor);
-      setGameFeedback('Illegal move blocked: Secret Queen revealed!');
-      playSound('illegal');
-      if (net.mode === 'online' && net.role === 'host') {
-        broadcastHostState();
+    if (!exploring) {
+      const pinTrigger = checkSecretQueenPinInteraction(gameState, from, to);
+      if (pinTrigger) {
+        revealSecretQueen(gameState, pinTrigger.secretColor);
+        setGameFeedback('Illegal move blocked: Secret Queen revealed!');
+        playSound('illegal');
+        if (net.mode === 'online' && net.role === 'host') {
+          broadcastHostState();
+        }
+        renderAll();
       }
-      renderAll();
     }
     return false;
   }
@@ -477,8 +516,8 @@ function requestOrOpenPromotion(from, to, viaDrag = false) {
   const normalMoves = legal.filter((m) => !m.isTeleport);
   const teleportMoves = legal.filter((m) => m.isTeleport);
   if (normalMoves.length > 0 && teleportMoves.length > 0) {
-    const liveBoard = getInteractiveLiveBoard();
-    const moverColor = getPieceColor(liveBoard[from.r][from.c]) || gameState.turn;
+    const liveBoard = exploring ? activeState.board : getInteractiveLiveBoard();
+    const moverColor = getPieceColor(liveBoard[from.r][from.c]) || activeState.turn;
     clearSelection();
     if (typeof openTeleportChoicePicker === 'function') {
       openTeleportChoicePicker(from, to, moverColor, viaDrag);
@@ -492,12 +531,12 @@ function requestOrOpenPromotion(from, to, viaDrag = false) {
   }
 
   if (legal[0].promotion !== null) {
-    if (getPromotionTypes(gameState).length === 1) {
+    if (getPromotionTypes(activeState).length === 1) {
       submitPlayerMove(from, to, legal[0].promotion, viaDrag, false);
       return true;
     }
-    const liveBoard = getInteractiveLiveBoard();
-    const moverColor = getPieceColor(liveBoard[from.r][from.c]) || gameState.turn;
+    const liveBoard = exploring ? activeState.board : getInteractiveLiveBoard();
+    const moverColor = getPieceColor(liveBoard[from.r][from.c]) || activeState.turn;
     clearSelection();
     openPromotionPicker(from, to, moverColor, viaDrag, false);
     renderBoard();
@@ -531,6 +570,13 @@ function submitPlayerMove(from, to, promotion, viaDrag = false, fromPremove = fa
   if (!fromPremove) {
     clearSelection();
     clearAnnotations();
+    if (
+      typeof isAnalysisExploreBoardActive === 'function' &&
+      isAnalysisExploreBoardActive() &&
+      typeof enterAnalysisVariationAtPly === 'function'
+    ) {
+      enterAnalysisVariationAtPly(viewPly);
+    }
   }
   viewPly = gameState.moveHistory.length;
 
@@ -796,6 +842,13 @@ function submitPlayerDrop(dropType, to, viaDrag = false, fromPremove = false) {
   if (!fromPremove) {
     clearSelection();
     clearAnnotations();
+    if (
+      typeof isAnalysisExploreBoardActive === 'function' &&
+      isAnalysisExploreBoardActive() &&
+      typeof enterAnalysisVariationAtPly === 'function'
+    ) {
+      enterAnalysisVariationAtPly(viewPly);
+    }
   }
   viewPly = gameState.moveHistory.length;
 
@@ -984,6 +1037,7 @@ function applyPremoveStepToState(baseState, step, color) {
       castling: baseState.castling,
       enPassant: null,
       secretQueens: baseState.secretQueens || null,
+      trapdoor: baseState.trapdoor || null,
       _schrodingerSourceState: baseState
     };
     matchedMove = generatePseudoMoves(soloState, step.from.r, step.from.c, false).find(
@@ -1102,6 +1156,10 @@ function applyPremoveStepToState(baseState, step, color) {
     secretQueens: nextSecretQueens,
     teleporters: nextTeleporters,
     rewind: nextRewind,
+    trapdoor:
+      baseState.trapdoor && typeof cloneTrapdoorMeta === 'function'
+        ? cloneTrapdoorMeta(baseState.trapdoor)
+        : null,
     pockets: {
       w: (baseState.pockets?.w || []).slice(),
       b: (baseState.pockets?.b || []).slice()
@@ -1192,6 +1250,10 @@ function clonePremoveProjectionBase(state, color) {
       state.rewind && typeof cloneRewindGrid === 'function'
         ? cloneRewindGrid(state.rewind)
         : null,
+    trapdoor:
+      state.trapdoor && typeof cloneTrapdoorMeta === 'function'
+        ? cloneTrapdoorMeta(state.trapdoor)
+        : null,
     pockets: {
       w: (state.pockets?.w || []).slice(),
       b: (state.pockets?.b || []).slice()
@@ -1249,7 +1311,8 @@ function doesPremoveRequirePromotion(projState, from, to, color) {
     board: emptyBoard,
     turn: color,
     castling: projState.castling,
-    enPassant: null
+    enPassant: null,
+    trapdoor: projState.trapdoor || null
   };
   if (
     generatePseudoMoves(emptyProbe, from.r, from.c, false).some(
@@ -1270,7 +1333,8 @@ function doesPremoveRequirePromotion(projState, from, to, color) {
     board: capBoard,
     turn: color,
     castling: projState.castling,
-    enPassant: null
+    enPassant: null,
+    trapdoor: projState.trapdoor || null
   };
   return generatePseudoMoves(capProbe, from.r, from.c, false).some(
     (m) => m.to.r === to.r && m.to.c === to.c && m.promotion !== null

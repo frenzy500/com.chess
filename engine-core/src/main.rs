@@ -2,9 +2,17 @@ use apex_engine::attacks;
 use apex_engine::board::Board;
 use apex_engine::movegen::generate_legal_moves;
 use apex_engine::perft;
+use apex_engine::search::Searcher;
 use apex_engine::types::*;
 use std::env;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+fn bench_now_ms() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .unwrap_or(0.0)
+}
 
 fn verify_magic_tables() {
     let t = attacks::tables();
@@ -59,6 +67,36 @@ fn main() {
         let mut ucis: Vec<String> = list.as_slice().iter().map(|m| m.to_uci()).collect();
         ucis.sort();
         println!("{}", ucis.join(" "));
+        return;
+    }
+
+    if args.len() > 1 && args[1] == "trapdoor-bench" {
+        let _ = attacks::tables();
+        let mut s = Searcher::new(32, bench_now_ms);
+        let positions = [
+            ("Startpos (Move 1, 24 plies to drop)", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1|td:24"),
+            ("Mid-PreDrop (Move 9, 8 plies to drop)", "r1bqk2r/1pppbpp1/2n2n1p/p3p3/2B1P3/2NP1N2/PPP2PPP/R1BQK2R w KQkq - 0 9|td:8"),
+            ("Move 11 Crunch (4 plies to drop)", "r2q1rk1/1pp1bppp/2n2n2/3pp3/3PP3/2N2N2/PPPBQPPP/R3K2R w KQ - 0 11|td:4"),
+            ("Post-Drop 6x6 Battle", "8/1ppk1pp1/2n2n2/2bqp3/2BPP3/2N2N2/1PPK1PP1/8 w - - 0 13|td:0"),
+        ];
+        for (name, fen) in positions {
+            let mut b = Board::from_fen(fen, VARIANT_TRAPDOOR);
+            let res = s.search(&mut b, 24, 1500, 3, 0x3F, true);
+            let nps = ((res.nodes as f64) / (res.elapsed_ms / 1000.0)) as u64;
+            let pv: Vec<String> = res.pv.iter().map(|m| m.to_uci()).collect();
+            println!(
+                "[Trapdoor Bench] {} => best={} eval={}cp depth={}/{} nodes={} nps={} ({:.0}ms) pv={}",
+                name,
+                res.best_move.to_uci(),
+                res.eval_cp,
+                res.depth,
+                res.seldepth,
+                res.nodes,
+                nps,
+                res.elapsed_ms,
+                pv.join(" ")
+            );
+        }
         return;
     }
 

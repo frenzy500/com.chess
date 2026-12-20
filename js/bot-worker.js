@@ -12,6 +12,7 @@ importScripts(
   'premove-chess.js' + querySuffix,
   'teleport-chess.js' + querySuffix,
   'rewind-chess.js' + querySuffix,
+  'trapdoor-chess.js' + querySuffix,
   'engine.js' + querySuffix,
   'bot-search.js' + querySuffix
 );
@@ -23,7 +24,8 @@ const APEX_VARIANT_IDS = Object.freeze({
   dice: 3,
   fog: 4,
   premove: 5,
-  schrodinger: 6
+  schrodinger: 6,
+  trapdoor: 7
 });
 
 const SCH_PIECE_CHAR = Object.freeze({
@@ -141,7 +143,7 @@ function stateToSchrodingerFen(state) {
   return `${rows.join('/')} ${turn} ${cr} ${ep} ${hmc} ${fmn}|w:${encodeSide('w')}|b:${encodeSide('b')}`;
 }
 
-function boardFrameToFen(frame, isSchrodinger = false) {
+function boardFrameToFen(frame, isSchrodinger = false, isTrapdoor = false) {
   if (!frame || !Array.isArray(frame.board)) return '';
   if (isSchrodinger) {
     return stateToSchrodingerFen(frame);
@@ -173,18 +175,37 @@ function boardFrameToFen(frame, isSchrodinger = false) {
   if (frame.castling?.bK) cr += 'k';
   if (frame.castling?.bQ) cr += 'q';
   if (!cr) cr = '-';
-  return `${rows.join('/')} ${turn} ${cr} - 0 1`;
+  let fen = `${rows.join('/')} ${turn} ${cr} - 0 1`;
+  if (isTrapdoor) {
+    const tdPlies = frame.trapdoor
+      ? frame.trapdoor.collapsed
+        ? 0
+        : Math.max(0, Math.min(24, Number(frame.trapdoor.pliesLeft ?? 24)))
+      : 24;
+    fen += `|td:${tdPlies}`;
+  }
+  return fen;
 }
 
 function buildApexPayload(state) {
-  const isSch = (state.variant || 'standard') === 'schrodinger';
-  const curFen = isSch ? stateToSchrodingerFen(state) : stateToFEN(state, false);
+  const variant = state.variant || 'standard';
+  const isSch = variant === 'schrodinger';
+  const isTd = variant === 'trapdoor';
+  let curFen = isSch ? stateToSchrodingerFen(state) : stateToFEN(state, false);
+  if (isTd) {
+    const tdPlies = state.trapdoor
+      ? state.trapdoor.collapsed
+        ? 0
+        : Math.max(0, Math.min(24, Number(state.trapdoor.pliesLeft ?? 24)))
+      : 24;
+    curFen += `|td:${tdPlies}`;
+  }
   const frames = Array.isArray(state.historyFrames) ? state.historyFrames : [];
   if (frames.length <= 1) return curFen;
   const start = Math.max(0, frames.length - 45);
   const lines = [curFen];
   for (let i = start; i < frames.length - 1; i++) {
-    const hf = boardFrameToFen(frames[i], isSch);
+    const hf = boardFrameToFen(frames[i], isSch, isTd);
     if (hf) lines.push(hf);
   }
   return lines.join('\n');
@@ -295,12 +316,21 @@ function extractVariantExtraArgs(state) {
   return { wSq, bSq, wHidden, bHidden, diceMask, diceCastle };
 }
 
-function searchApexDirectVariant(instance, state, botColor, elo, customBudgetMs, forceMultiPv = 0) {
+function searchApexDirectVariant(
+  instance,
+  state,
+  botColor,
+  elo,
+  customBudgetMs,
+  forceMultiPv = 0,
+  customMaxDepth = 0
+) {
   const variant = state.variant || 'standard';
   const variantId = APEX_VARIANT_IDS[variant];
   if (variantId === undefined) return null;
 
   const params = getApexSearchParams(variant, elo, customBudgetMs);
+  const maxDepth = customMaxDepth > 0 ? Math.min(64, Math.max(1, customMaxDepth)) : params.maxDepth;
   const multiPv = forceMultiPv > 0 ? forceMultiPv : params.multiPv;
   const payload = buildApexPayload(state);
   const { wSq, bSq, wHidden, bHidden, diceMask, diceCastle } = extractVariantExtraArgs(state);
@@ -310,7 +340,7 @@ function searchApexDirectVariant(instance, state, botColor, elo, customBudgetMs,
       ? runApexSecretBeliefSearch(
           instance,
           payload,
-          params.maxDepth,
+          maxDepth,
           params.timeMs,
           multiPv,
           wSq,
@@ -322,7 +352,7 @@ function searchApexDirectVariant(instance, state, botColor, elo, customBudgetMs,
           instance,
           variantId,
           payload,
-          params.maxDepth,
+          maxDepth,
           params.timeMs,
           multiPv,
           wSq,
@@ -732,6 +762,7 @@ self.onmessage = async function (e) {
     const botColor = data.botColor || state?.turn || 'w';
     const elo = isAnalyze ? 3200 : data.elo;
     const budgetMs = data.timeBudgetMs || (isAnalyze ? 1200 : undefined);
+    const maxDepth = Number.isFinite(data.maxDepth) ? Math.max(0, Math.floor(data.maxDepth)) : 0;
     const multiPv = isAnalyze ? Math.max(1, Math.min(3, Number(data.multiPv) || 3)) : 0;
 
     let result = null;
@@ -750,7 +781,7 @@ self.onmessage = async function (e) {
           inst.exports.clear_hash();
           lastApexVariant = variant;
         }
-        result = searchApexDirectVariant(inst, state, botColor, elo, budgetMs, multiPv);
+        result = searchApexDirectVariant(inst, state, botColor, elo, budgetMs, multiPv, maxDepth);
       }
     }
 
@@ -758,6 +789,7 @@ self.onmessage = async function (e) {
       result = findBestTier2BotMove(state, botColor, {
         elo,
         timeBudgetMs: budgetMs,
+        maxDepth: maxDepth || undefined,
         multiPv
       });
     }
@@ -776,14 +808,15 @@ self.onmessage = async function (e) {
                     (8 - result.move.to.r) +
                     (result.move.promotion || '') +
                     (result.move.isTeleport ? 't' : result.move.isRewind ? 'w' : ''),
-                  score: result.evalCp || 0
+                  score: result.evalCp || 0,
+                  pv: result.pv || ''
                 }
               ]
             : [];
       const lines = cands.map((c, idx) => ({
         uci: c.uci,
         score: c.score,
-        pv: idx === 0 && result.pv ? result.pv : c.uci,
+        pv: c.pv || (idx === 0 && result.pv ? result.pv : c.uci),
         move: parseUciMoveForState(c.uci, state)
       }));
       self.postMessage({

@@ -220,6 +220,15 @@ function cacheDom() {
   dom.rewindDangerToggle = document.getElementById('rewind-danger-toggle');
   dom.rewindEventBanner = document.getElementById('rewind-event-banner');
 
+  dom.trapdoorVfxLayer = document.getElementById('trapdoor-vfx-layer');
+  dom.trapdoorHud = document.getElementById('trapdoor-hud');
+  dom.trapdoorCountdownBadge = document.getElementById('trapdoor-countdown-badge');
+  dom.trapdoorProgressFill = document.getElementById('trapdoor-progress-fill');
+  dom.trapdoorSides = document.getElementById('trapdoor-sides');
+  dom.trapdoorEventBanner = document.getElementById('trapdoor-event-banner');
+
+  dom.reviewBadgeLayer = document.getElementById('review-badge-layer');
+
   dom.diceBar = document.getElementById('dice-bar');
   dom.diceAutoRollToggle = document.getElementById('dice-autoroll-toggle');
   dom.diceFeltWell = document.getElementById('dice-felt-well');
@@ -271,6 +280,10 @@ function cacheDom() {
   dom.analysisDepthBadge = document.getElementById('analysis-depth-badge');
   dom.analysisArrowsToggle = document.getElementById('analysis-arrows-toggle');
   dom.analysisCloseBtn = document.getElementById('analysis-close-btn');
+  dom.analysisBranchBar = document.getElementById('analysis-branch-bar');
+  dom.analysisBranchLabel = document.getElementById('analysis-branch-label');
+  dom.analysisBranchBackBtn = document.getElementById('analysis-branch-back-btn');
+  dom.analysisReviewCard = document.getElementById('analysis-review-card');
   dom.analysisLines = document.getElementById('analysis-lines');
   dom.analysisAccuracyRow = document.getElementById('analysis-accuracy-row');
   dom.analysisWhiteAcc = document.getElementById('analysis-white-acc');
@@ -520,6 +533,11 @@ function initUI() {
       if (net.mode === 'setup') {
         if (gameState.moveHistory.length === 0) {
           clearBoardTransientUI();
+          if (typeof clearGameReviewData === 'function') clearGameReviewData();
+          if (typeof analysisState !== 'undefined') {
+            analysisState.lastAnalyzedKey = '';
+            analysisState.expectedContinuation = null;
+          }
           gameState = createInitialState(v);
           viewPly = 0;
         }
@@ -528,6 +546,11 @@ function initUI() {
         setMobileTab('play');
       } else {
         clearBoardTransientUI();
+        if (typeof clearGameReviewData === 'function') clearGameReviewData();
+        if (typeof analysisState !== 'undefined') {
+          analysisState.lastAnalyzedKey = '';
+          analysisState.expectedContinuation = null;
+        }
         if (typeof resetLaserRuntimeForNewMatch === 'function') resetLaserRuntimeForNewMatch();
         gameState = createInitialState(v);
         viewPly = 0;
@@ -718,6 +741,11 @@ function initUI() {
       setupConfig.variant = v;
       setupConfig.customState = null;
       clearBoardTransientUI();
+      if (typeof clearGameReviewData === 'function') clearGameReviewData();
+      if (typeof analysisState !== 'undefined') {
+        analysisState.lastAnalyzedKey = '';
+        analysisState.expectedContinuation = null;
+      }
       if (typeof resetLaserRuntimeForNewMatch === 'function') resetLaserRuntimeForNewMatch();
       gameState = createInitialState(v);
       viewPly = 0;
@@ -1322,6 +1350,11 @@ function initUI() {
   if (dom.analysisCloseBtn) {
     dom.analysisCloseBtn.addEventListener('click', () => setAnalysisModeEnabled(false));
   }
+  if (dom.analysisBranchBackBtn) {
+    dom.analysisBranchBackBtn.addEventListener('click', () => {
+      if (typeof exitAnalysisVariation === 'function') exitAnalysisVariation();
+    });
+  }
   if (dom.analysisArrowsToggle) {
     dom.analysisArrowsToggle.addEventListener('change', (e) => {
       analysisState.showArrows = Boolean(e.target?.checked);
@@ -1598,6 +1631,26 @@ if (typeof module !== 'undefined' && module.exports) {
     generateRewindLegalMovesForSquare,
     computeRewindPositionKeyPart,
     serializeRewindGridCompact,
-    hydrateRewindGrid
+    hydrateRewindGrid,
+    TRAPDOOR_DROP_PLY,
+    isTrapdoorChessState,
+    isOuterRingSquare,
+    isTrapdoorCollapsed,
+    isSquareInActiveBoard,
+    getTrapdoorPromoRow,
+    createInitialTrapdoorMeta,
+    cloneTrapdoorMeta,
+    getTrapdoorTurnsRemaining,
+    countOuterRingPiecesForSide,
+    executeTrapdoorDrop,
+    computeTrapdoorPositionKeyPart,
+    evaluateAllTeleportExitSquares,
+    isAnalysisExploreBoardActive,
+    getInteractiveExploreState,
+    enterAnalysisVariationAtPly,
+    exitAnalysisVariation,
+    playAnalysisPvPrefix,
+    classifyReviewMoveRich,
+    computeAnalysisPositionKey
   };
 }

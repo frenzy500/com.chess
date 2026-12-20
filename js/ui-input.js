@@ -212,8 +212,10 @@ function handleBoardPointerDown(e) {
     renderBoard();
   }
 
-  // If viewing historical move, only allow inspecting board (click >| to play)
-  if (!isViewingLive()) return;
+  // If viewing historical move, allow playing exploratory variation moves in Analysis Mode!
+  const exploringAnalysis =
+    typeof isAnalysisExploreBoardActive === 'function' && isAnalysisExploreBoardActive();
+  if (!isViewingLive() && !exploringAnalysis) return;
 
   const isInteractivePickMode =
     net.mode === 'local' || net.mode === 'online' || net.mode === 'bot';
@@ -252,7 +254,15 @@ function handleBoardPointerDown(e) {
     return;
   }
 
-  const activeTurnColor = net.mode === 'online' || net.mode === 'bot' ? net.myColor : gameState.turn;
+  const activeState =
+    exploringAnalysis && typeof getInteractiveExploreState === 'function'
+      ? getInteractiveExploreState()
+      : gameState;
+  const activeTurnColor = exploringAnalysis
+    ? activeState.turn
+    : net.mode === 'online' || net.mode === 'bot'
+      ? net.myColor
+      : gameState.turn;
 
   // 1A-Drop. Normal turn: Crazyhouse pocket piece is selected and player clicks a legal drop square -> Drop!
   if (selectedPocketType && canPlayerMovePiece(activeTurnColor)) {
@@ -272,18 +282,20 @@ function handleBoardPointerDown(e) {
       requestOrOpenPromotion(selectedSq, sq, false);
       return;
     }
-    const pinTrigger = checkSecretQueenPinInteraction(gameState, selectedSq, sq);
-    if (pinTrigger) {
-      e.preventDefault();
-      revealSecretQueen(gameState, pinTrigger.secretColor);
-      setGameFeedback('Illegal move blocked: Secret Queen revealed!');
-      playSound('illegal');
-      if (net.mode === 'online' && net.role === 'host') {
-        broadcastHostState();
+    if (!exploringAnalysis) {
+      const pinTrigger = checkSecretQueenPinInteraction(gameState, selectedSq, sq);
+      if (pinTrigger) {
+        e.preventDefault();
+        revealSecretQueen(gameState, pinTrigger.secretColor);
+        setGameFeedback('Illegal move blocked: Secret Queen revealed!');
+        playSound('illegal');
+        if (net.mode === 'online' && net.role === 'host') {
+          broadcastHostState();
+        }
+        clearSelection();
+        renderAll();
+        return;
       }
-      clearSelection();
-      renderAll();
-      return;
     }
   }
 
@@ -307,7 +319,7 @@ function handleBoardPointerDown(e) {
     }
   }
 
-  const activeBoard = getInteractiveLiveBoard();
+  const activeBoard = exploringAnalysis ? activeState.board : getInteractiveLiveBoard();
   const code = activeBoard[sq.r][sq.c];
   const pieceColor = getPieceColor(code);
 
@@ -699,6 +711,49 @@ function renderArrowsOverlay() {
   // Engine best-move arrows (Analysis Mode OR silent secret "lol" assist mode)
   if (typeof analysisState !== 'undefined') {
     if (analysisState.enabled && analysisState.showArrows && net.mode !== 'editor') {
+      if (
+        gameState.status === 'teleport_pick' &&
+        Array.isArray(analysisState.teleportRecommendations) &&
+        analysisState.teleportRecommendations.length > 0
+      ) {
+        const topCount = Math.min(3, analysisState.teleportRecommendations.length);
+        const ringColors = ['62, 207, 118', '78, 178, 250', '192, 132, 252'];
+        for (let i = topCount - 1; i >= 0; i--) {
+          const rec = analysisState.teleportRecommendations[i];
+          if (!rec || !rec.sq) continue;
+          const vc = boardFlipped ? 7 - rec.sq.c : rec.sq.c;
+          const vr = boardFlipped ? 7 - rec.sq.r : rec.sq.r;
+          const cx = vc * 100 + 50;
+          const cy = vr * 100 + 50;
+          const rgb = ringColors[i] || ringColors[2];
+          const g = createSvgEl('g', {});
+          g.appendChild(
+            createSvgEl('circle', {
+              cx,
+              cy,
+              r: 36,
+              fill: `rgba(${rgb}, 0.22)`,
+              stroke: `rgba(${rgb}, 0.92)`,
+              'stroke-width': 7
+            })
+          );
+          const lbl = createSvgEl('text', {
+            x: cx,
+            y: cy + 11,
+            'text-anchor': 'middle',
+            fill: '#ffffff',
+            stroke: 'rgba(0,0,0,0.72)',
+            'stroke-width': 3,
+            'paint-order': 'stroke',
+            'font-size': 30,
+            'font-weight': 800,
+            'font-family': 'system-ui, sans-serif'
+          });
+          lbl.textContent = `#${i + 1}`;
+          g.appendChild(lbl);
+          dom.boardArrows.appendChild(g);
+        }
+      }
       if (analysisState.secondArrow) {
         dom.boardArrows.appendChild(buildArrowElement(analysisState.secondArrow, 0.68, '78, 178, 250'));
       }

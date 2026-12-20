@@ -700,4 +700,54 @@ console.log('Running Teleport Chess Complete Official Rules & Integration Suite.
   console.log('8. PASS: End-to-end Online Host <-> Guest P2P pick, anti-cheat masking & ambiguous First-Teleport sync verified!');
 }
 
+// ============================================================================
+// 9. Dynamic 64-Square Exit Solver & Top-10 Variety Picker
+// ============================================================================
+{
+  const { evaluateAllTeleportExitSquares } = api;
+  const st = createInitialState('teleport');
+
+  const rankedW = evaluateAllTeleportExitSquares(st, 'w');
+  const rankedB = evaluateAllTeleportExitSquares(st, 'b');
+  assert.strictEqual(rankedW.length, 64, 'Evaluates all 64 squares for White');
+  assert.strictEqual(rankedB.length, 64, 'Evaluates all 64 squares for Black');
+  for (let i = 1; i < rankedW.length; i++) {
+    assert(rankedW[i - 1].score >= rankedW[i].score, 'White exit squares strictly sorted descending by score');
+  }
+  const top10WKeys = new Set(rankedW.slice(0, 10).map((x) => `${x.sq.r},${x.sq.c}`));
+  const top10BKeys = new Set(rankedB.slice(0, 10).map((x) => `${x.sq.r},${x.sq.c}`));
+
+  // Pick 25 times with deterministic PRNG: MUST stay within Top-10, NEVER repeat back-to-back, and hit >= 5 distinct squares!
+  let seed = 42;
+  const detRng = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  const seenW = new Set();
+  let prevKey = '';
+  for (let i = 0; i < 25; i++) {
+    const pick = pickBotTeleportExitSq(st, 'w', detRng);
+    const k = `${pick.r},${pick.c}`;
+    assert(top10WKeys.has(k), `Bot pick ${k} must belong to Top-10 ranked exit squares`);
+    assert.notStrictEqual(k, prevKey, 'Bot must never repeat the exact same exit square back-to-back');
+    prevKey = k;
+    seenW.add(k);
+  }
+  assert(seenW.size >= 5, `Expected strong Top-10 variety (>=5 distinct squares in 25 picks), got ${seenW.size}`);
+
+  const seenB = new Set();
+  let prevB = '';
+  for (let i = 0; i < 25; i++) {
+    const pick = pickBotTeleportExitSq(st, 'b', detRng);
+    const k = `${pick.r},${pick.c}`;
+    assert(top10BKeys.has(k), `Black bot pick ${k} must belong to Black Top-10`);
+    assert.notStrictEqual(k, prevB, 'Black bot must never repeat back-to-back');
+    prevB = k;
+    seenB.add(k);
+  }
+  assert(seenB.size >= 5, `Expected Black Top-10 variety >=5, got ${seenB.size}`);
+
+  console.log(`9. PASS: Dynamic 64-square Teleport Exit solver verified (White ${seenW.size}/10, Black ${seenB.size}/10 distinct picks)!`);
+}
+
 console.log('\nALL TELEPORT CHESS TESTS PASSED!');

@@ -299,7 +299,7 @@
 .analysis-line-row {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   width: 100%;
   text-align: left;
   padding: 4px 6px;
@@ -307,19 +307,17 @@
   background: var(--bg-panel-inset);
   border: 1px solid var(--border-subtle);
   color: var(--text-main);
-  cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease;
 }
 
 .analysis-line-row:hover {
-  background: #27321e;
   border-color: #4f6c35;
 }
 
 .analysis-line-score {
   font-size: 11px;
   font-weight: 800;
-  min-width: 38px;
+  min-width: 40px;
   text-align: center;
   padding: 2px 4px;
   border-radius: 3px;
@@ -327,6 +325,8 @@
   color: #1c1b19;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+  border: none;
+  cursor: pointer;
 }
 
 .analysis-line-score.is-neg {
@@ -335,13 +335,231 @@
   border: 1px solid rgba(255, 255, 255, 0.16);
 }
 
-.analysis-line-pv {
+.analysis-line-pv-chips {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-width: 0;
+  flex: 1;
+}
+
+.analysis-line-pv-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.analysis-pv-chip {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 1px 4px;
   font-size: 11.5px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  color: #e4e2dc;
+  color: #dcd9d0;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 100ms ease, color 100ms ease, border-color 100ms ease;
+}
+
+.analysis-pv-chip.is-first {
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.analysis-pv-chip:hover {
+  background: #2f4321;
+  border-color: #608f3d;
+  color: #ffffff;
+}
+
+/* Interactive Exploration Branch Bar */
+.analysis-branch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: #2c281c;
+  border: 1px solid #78622f;
+}
+
+.analysis-branch-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #f6d57a;
+}
+
+.btn-xs {
+  padding: 3px 7px;
+  font-size: 10.5px;
+  border-radius: 4px;
+}
+
+/* Per-Move Review Coach Card */
+.analysis-review-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: var(--bg-panel-inset);
+  border: 1px solid #484640;
+}
+
+.review-card-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.review-card-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 900;
+  flex-shrink: 0;
+}
+
+.review-card-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.review-card-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #f4f3ee;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.review-card-sub {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.review-try-best-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Teleport Top-10 Exit Square Recommendations inside Analysis */
+.analysis-tp-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.analysis-tp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #b7c6ff;
+}
+
+.analysis-tp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+}
+
+.analysis-tp-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: var(--bg-panel-inset);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-main);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.analysis-tp-chip strong {
+  color: #b7c6ff;
+  font-weight: 800;
+}
+
+.analysis-tp-chip span {
+  color: var(--text-muted);
+  font-size: 9.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.analysis-tp-chip.is-top3 {
+  border-color: #4a5096;
+  background: #23253a;
+}
+
+.analysis-tp-chip.is-selected,
+.analysis-tp-chip:hover {
+  border-color: #93a8ff;
+  background: #2c3052;
+}
+
+/* Dice Roll Prompt inside Analysis */
+.analysis-dice-prompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: var(--bg-panel-inset);
+  border: 1px solid var(--var-dice-border);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #dcc2f7;
+}
+
+/* All-Variant Circular Move Review Badge on the Board */
+.review-badge-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9;
+  overflow: hidden;
+}
+
+.review-board-badge {
+  position: absolute;
+  transform: translate(-88%, 12%);
+  min-width: 22px;
+  height: 22px;
+  padding: 0 4px;
+  border-radius: 999px;
+  border: 2px solid #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
 }
 
 .analysis-line-empty {
@@ -408,11 +626,16 @@
   vertical-align: middle;
 }
 
+.move-review-tag.tag-book { background: rgba(168, 136, 101, 0.28); color: #dfc09d; }
+.move-review-tag.tag-forced { background: rgba(150, 188, 75, 0.22); color: #b5e066; }
+.move-review-tag.tag-brilliant { background: rgba(27, 172, 166, 0.3); color: #4ff2ea; }
+.move-review-tag.tag-great { background: rgba(92, 139, 176, 0.3); color: #90c8f5; }
 .move-review-tag.tag-best { background: rgba(129, 182, 76, 0.25); color: #9ee35f; }
 .move-review-tag.tag-excellent { background: rgba(150, 188, 75, 0.2); color: #b5e066; }
 .move-review-tag.tag-good { background: rgba(134, 166, 102, 0.18); color: #9fc480; }
 .move-review-tag.tag-inaccuracy { background: rgba(240, 193, 92, 0.24); color: #f6cd6c; }
 .move-review-tag.tag-mistake { background: rgba(229, 143, 42, 0.26); color: #f7a645; }
+.move-review-tag.tag-miss { background: rgba(238, 107, 85, 0.28); color: #ff8c78; }
 .move-review-tag.tag-blunder { background: rgba(202, 52, 49, 0.3); color: #ff6b66; }
 
 /* Paste PGN / FEN Modal */

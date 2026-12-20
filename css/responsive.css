@@ -206,6 +206,12 @@
     color: var(--var-rewind-fg);
   }
 
+  .mobile-variant-pill[data-variant="trapdoor"] {
+    background: var(--var-trapdoor-bg);
+    border-color: var(--var-trapdoor-border);
+    color: var(--var-trapdoor-fg);
+  }
+
   .mobile-variant-pill .variant-glyph {
     width: 14px;
     height: 14px;

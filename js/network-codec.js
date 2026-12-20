@@ -244,6 +244,7 @@ function serializeAuthoritativeState(state, tailFrameLimit = 0) {
   const isLaser = variant === 'laser';
   const isTeleport = variant === 'teleport';
   const isRewind = variant === 'rewind';
+  const isTrapdoor = variant === 'trapdoor';
 
   return {
     variant,
@@ -284,6 +285,7 @@ function serializeAuthoritativeState(state, tailFrameLimit = 0) {
     laser: isLaser ? cloneLaserMeta(state.laser) : null,
     teleporters: isTeleport && state.teleporters ? cloneTeleportersMeta(state.teleporters) : null,
     rewind: isRewind && state.rewind ? serializeRewindGridCompact(state.rewind) : null,
+    trapdoor: isTrapdoor && state.trapdoor && typeof cloneTrapdoorMeta === 'function' ? cloneTrapdoorMeta(state.trapdoor) : null,
     historyFrames: framesToSend.map((f) => {
       const out = {
         board: f.board,
@@ -301,6 +303,7 @@ function serializeAuthoritativeState(state, tailFrameLimit = 0) {
       if (isLaser && f.laser) out.laser = cloneLaserMeta(f.laser);
       if (isTeleport && f.teleporters) out.teleporters = cloneTeleportersMeta(f.teleporters);
       if (isRewind && f.rewind) out.rewind = serializeRewindGridCompact(f.rewind);
+      if (isTrapdoor && f.trapdoor && typeof cloneTrapdoorMeta === 'function') out.trapdoor = cloneTrapdoorMeta(f.trapdoor);
       return out;
     })
   };
@@ -618,6 +621,8 @@ function validateAndHydrateState(raw) {
     'checkmate',
     'king_captured',
     'laser_king',
+    'trapdoor_king',
+    'trapdoor_draw',
     'no_moves',
     'stalemate',
     'draw_50',
@@ -782,6 +787,10 @@ function validateAndHydrateState(raw) {
         laser: cleanVariant === 'laser' ? cloneLaserMeta(f.laser) || createInitialLaserMeta() : null,
         teleporters: cleanVariant === 'teleport' ? cleanTeleportersObj(f.teleporters) : null,
         rewind: cleanVariant === 'rewind' ? hydrateRewindGrid(f.rewind, fb) : null,
+        trapdoor:
+          cleanVariant === 'trapdoor' && typeof cloneTrapdoorMeta === 'function'
+            ? cloneTrapdoorMeta(f.trapdoor) || createInitialTrapdoorMeta()
+            : null,
         fogVisible:
           isFogMasked && Array.isArray(f.fogVisible)
             ? f.fogVisible.slice(0, 64).filter(isValidCoordKey)
@@ -885,7 +894,14 @@ function validateAndHydrateState(raw) {
                   Object.prototype.hasOwnProperty.call(PIECE_DEFS, f.meta.swappedCode.slice(1))
                     ? f.meta.swappedCode
                     : null,
-                isRewind: Boolean(f.meta.isRewind)
+                isRewind: Boolean(f.meta.isRewind),
+                trapdoorDropped: Boolean(f.meta.trapdoorDropped),
+                trapdoorDroppedCount: Number.isFinite(f.meta.trapdoorDroppedCount)
+                  ? Math.max(0, Math.min(28, Math.floor(f.meta.trapdoorDroppedCount)))
+                  : 0,
+                trapdoorAutoPromotedCount: Number.isFinite(f.meta.trapdoorAutoPromotedCount)
+                  ? Math.max(0, Math.min(12, Math.floor(f.meta.trapdoorAutoPromotedCount)))
+                  : 0
               }
             : null
       });
@@ -933,7 +949,11 @@ function validateAndHydrateState(raw) {
     schrodinger: cleanVariant === 'schrodinger' ? cleanSchrodingerObj(raw.schrodinger) : null,
     laser: cleanVariant === 'laser' ? cloneLaserMeta(raw.laser) || createInitialLaserMeta() : null,
     teleporters: cleanVariant === 'teleport' ? cleanTeleportersObj(raw.teleporters) : null,
-    rewind: cleanVariant === 'rewind' ? hydrateRewindGrid(raw.rewind, cleanBoard) : null
+    rewind: cleanVariant === 'rewind' ? hydrateRewindGrid(raw.rewind, cleanBoard) : null,
+    trapdoor:
+      cleanVariant === 'trapdoor' && typeof cloneTrapdoorMeta === 'function'
+        ? cloneTrapdoorMeta(raw.trapdoor) || createInitialTrapdoorMeta()
+        : null
   };
 
   if (hydrated.historyFrames.length === 0) {

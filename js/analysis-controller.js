@@ -1,7 +1,22 @@
-/* Unified Auto-Variant Game Analysis, Full Game Review & Secret "lol" Live Arrows */
+/* Unified Auto-Variant Game Analysis, Continuous Infinite Deepening, Interactive Line Explorer,
+ * Full Chess.com 11-Tier Game Review & Secret "lol" Live Arrows */
 'use strict';
 
-const ANALYSIS_ASSET_QUERY = '?v=20261214h';
+const ANALYSIS_ASSET_QUERY = '?v=20261215a';
+
+const REVIEW_TIER_STYLES = Object.freeze({
+  book: { label: 'Book', symbol: 'B', bg: '#a88865', ring: '#7b6246', color: '#ffffff' },
+  forced: { label: 'Forced', symbol: '->', bg: '#96bc4b', ring: '#719134', color: '#ffffff' },
+  brilliant: { label: 'Brilliant', symbol: '!!', bg: '#1baca6', ring: '#12817d', color: '#ffffff' },
+  great: { label: 'Great', symbol: '!', bg: '#5c8bb0', ring: '#426a8a', color: '#ffffff' },
+  best: { label: 'Best', symbol: '*', bg: '#96bc4b', ring: '#719134', color: '#ffffff' },
+  excellent: { label: 'Excellent', symbol: '+', bg: '#96bc4b', ring: '#719134', color: '#ffffff' },
+  good: { label: 'Good', symbol: 'ok', bg: '#81b64c', ring: '#608c34', color: '#ffffff' },
+  inaccuracy: { label: 'Inaccuracy', symbol: '?!', bg: '#f0c15c', ring: '#c39738', color: '#1b1915' },
+  mistake: { label: 'Mistake', symbol: '?', bg: '#e58f2a', ring: '#b86e1a', color: '#ffffff' },
+  miss: { label: 'Miss', symbol: 'x', bg: '#ee6b55', ring: '#c14935', color: '#ffffff' },
+  blunder: { label: 'Blunder', symbol: '??', bg: '#ca3431', ring: '#99221f', color: '#ffffff' }
+});
 
 const analysisState = {
   enabled: false,          // Explicit Analysis Mode (Eval Bar + Top 3 Lines + Best Arrows + Game Review)
@@ -13,13 +28,22 @@ const analysisState = {
   depth: 0,
   evalCp: 0,               // Always normalized to WHITE POV centipawns (+ = White better, - = Black better)
   mateIn: null,            // Signed mate in N moves from WHITE POV (e.g. +3 = White mates in 3)
-  lines: [],               // Top MultiPV lines [{ uci, san, pvText, evalCp, mateIn, move }]
+  lines: [],               // Top MultiPV lines [{ uci, pvUcis, pvSans, pvText, evalCp, mateIn, move }]
   bestArrow: null,         // Primary best move arrow/drop { from, to, isDrop, dropType, color }
   secondArrow: null,       // Secondary line arrow (in Analysis Mode)
   secretArrow: null,       // Silent best-move arrow for secret "lol" mode
   secretReqId: 0,
   secretLastKey: '',
   lastAnalyzedKey: '',
+  // Smooth Eval Bar continuity across played engine best moves (prevents +0.5 -> 0.0 shallow flicker!)
+  expectedContinuation: null, // { nextKey, evalCp, mateIn, depth }
+  minEvalUpdateDepth: 0,
+  // Dice & Teleport setup helpers in Analysis Mode
+  diceAwaitingRoll: false,
+  teleportRecommendations: [], // Top 10 ranked Exit Squares during teleport_pick
+  teleportPickColor: null,
+  // Non-destructive Interactive Line Explorer (branch from any historical ply or PV chip!)
+  branchOrigin: null,      // { savedState, savedViewPly, savedMode, branchStartPly, savedReview }
   review: {
     running: false,
     progress: 0,
@@ -30,7 +54,7 @@ const analysisState = {
     evals: [],             // evalCp (White POV) at each ply 0..N
     mateIns: [],           // mateIn (White POV) at each ply 0..N
     bestMoves: [],         // resolved best move at each ply 0..N
-    moves: []              // per-ply classification (index 1..N): { tag, symbol, cpLoss, bestSan }
+    moves: []              // per-ply classification (index 1..N)
   },
   // Isolated dedicated workers so Analysis / Secret mode NEVER collides with Bot matches
   sf19Worker: null,
@@ -125,6 +149,7 @@ function getAnalysisEngineDisplayName(variant) {
   if (v === 'premove') return 'Apex Premove';
   if (v === 'teleport') return 'Apex Teleport';
   if (v === 'rewind') return 'Apex Rewind';
+  if (v === 'trapdoor') return 'Apex Trapdoor';
   return 'Apex Engine';
 }
 
@@ -266,7 +291,6 @@ function buildStateAtPly(plyIndex) {
     typeof getFrameForPly === 'function' ? getFrameForPly(clamped) : gameState.historyFrames[clamped];
   if (!frame) return cloneState(gameState);
 
-  // Reconstruct enPassant square if the move reaching this ply was a 2-rank pawn push (never on a Rewind!)
   let epSq = null;
   if (frame.lastMove?.from && frame.lastMove?.to && !frame.lastMove.isRewind) {
     const lm = frame.lastMove;
@@ -340,12 +364,178 @@ function buildStateAtPly(plyIndex) {
     rewind:
       typeof cloneRewindGrid === 'function' && frame.rewind
         ? cloneRewindGrid(frame.rewind)
-        : null
+        : null,
+    trapdoor:
+      typeof cloneTrapdoorMeta === 'function' && frame.trapdoor
+        ? cloneTrapdoorMeta(frame.trapdoor)
+        : gameState.variant === 'trapdoor' && typeof createInitialTrapdoorMeta === 'function'
+          ? createInitialTrapdoorMeta(Math.max(0, TRAPDOOR_DROP_PLY - clamped))
+          : null
   };
-  if (st.variant === 'dice' && (!st.dice || st.dice.rolled === false)) {
+
+  // For historical Dice plies that lacked rolled dice (e.g. imported PGN), fall back to wild;
+  // for real recorded games, frame.dice preserves the EXACT rolled dice for that turn!
+  if (st.variant === 'dice' && clamped < maxPly && (!st.dice || st.dice.rolled === false)) {
     st.dice = { values: [6, 6], rolled: true, isDoubles: true, noLegalMoves: false };
   }
   return st;
+}
+
+function computeAnalysisPositionKey(state, plyIndex) {
+  const diceKey =
+    state.variant === 'dice'
+      ? state.dice
+        ? `|D:${state.dice.rolled ? '1' : '0'}:${Array.isArray(state.dice.values) ? state.dice.values.join(',') : '-'}:${state.dice.noLegalMoves ? 'N' : 'Y'}`
+        : '|D:none'
+      : '';
+  return `${state.variant}|${plyIndex}|${state.status}|${computePositionKey(state)}${diceKey}`;
+}
+
+function computeBoardTurnSig(state) {
+  if (!state || !Array.isArray(state.board)) return '';
+  let s = `${state.variant || 'standard'}|${state.turn}|`;
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      s += state.board[r][c] || '.';
+    }
+  }
+  if (state.trapdoor) {
+    s += `|td:${state.trapdoor.collapsed ? 'C' : state.trapdoor.pliesLeft}`;
+  }
+  return s;
+}
+
+// ============================================================================
+// INTERACTIVE REAL-TIME LINE EXPLORER (Branch from ANY Ply or PV Chip!)
+// ============================================================================
+
+function isAnalysisExploreBoardActive() {
+  if (!analysisState.enabled || analysisState.review.running) return false;
+  if (net.mode === 'editor' || net.mode === 'setup' || net.mode === 'bot_setup' || net.mode === 'waiting' || net.mode === 'joining') {
+    return false;
+  }
+  if (net.mode === 'online' && gameState.status === 'playing') return false;
+  if (net.mode === 'bot' && gameState.status === 'playing') return false;
+  // Active whenever viewing a historical ply OR exploring after a finished game
+  return !isViewingLive() || net.mode !== 'local';
+}
+
+function getInteractiveExploreState() {
+  if (isAnalysisExploreBoardActive()) {
+    return buildStateAtPly(viewPly);
+  }
+  return gameState;
+}
+
+function enterAnalysisVariationAtPly(startPly) {
+  const clamped = Math.max(0, Math.min(gameState.moveHistory.length, startPly));
+  const needsBranchSnapshot = !analysisState.branchOrigin && (clamped < gameState.moveHistory.length || net.mode !== 'local');
+  if (needsBranchSnapshot) {
+    analysisState.branchOrigin = {
+      savedState: cloneState(gameState),
+      savedViewPly: viewPly,
+      savedMode: net.mode,
+      branchStartPly: clamped,
+      savedReview: {
+        ...analysisState.review,
+        evals: analysisState.review.evals.slice(),
+        mateIns: analysisState.review.mateIns.slice(),
+        bestMoves: analysisState.review.bestMoves.slice(),
+        moves: analysisState.review.moves.slice()
+      }
+    };
+  }
+
+  const branchState = buildStateAtPly(clamped);
+  // Seed positionCounts accurately for the truncated branch
+  branchState.positionCounts = {};
+  branchState.positionCounts[computePositionKey(branchState)] = 1;
+
+  net.mode = 'local';
+  gameState = branchState;
+  viewPly = gameState.moveHistory.length;
+  analysisState.review.done = false;
+  analysisState.review.running = false;
+  analysisState.lastAnalyzedKey = '';
+  clearSelection();
+  clearAnnotations();
+  return branchState;
+}
+
+function exitAnalysisVariation() {
+  if (!analysisState.branchOrigin) return false;
+  const orig = analysisState.branchOrigin;
+  analysisState.branchOrigin = null;
+  stopAnalysisWorkers();
+  analysisState.reqId += 1;
+  analysisState.analyzing = false;
+  analysisState.lastAnalyzedKey = '';
+  analysisState.expectedContinuation = null;
+  net.mode = orig.savedMode || 'local';
+  gameState = orig.savedState;
+  viewPly = Math.max(0, Math.min(gameState.moveHistory.length, orig.savedViewPly));
+  if (orig.savedReview) {
+    analysisState.review = {
+      ...orig.savedReview,
+      running: false
+    };
+  }
+  clearSelection();
+  clearAnnotations();
+  renderAll();
+  return true;
+}
+
+function playAnalysisPvPrefix(lineObj, stepIndex = 0) {
+  if (!lineObj || !analysisState.enabled) return false;
+  if (net.mode === 'online' && gameState.status === 'playing') return false;
+  if (net.mode === 'bot' && gameState.status === 'playing') return false;
+
+  const ucis = Array.isArray(lineObj.pvUcis) && lineObj.pvUcis.length > 0
+    ? lineObj.pvUcis
+    : lineObj.uci
+      ? [lineObj.uci]
+      : [];
+  const count = Math.max(1, Math.min(ucis.length || 1, stepIndex + 1));
+
+  // If viewing historical ply or finished non-local match, enter non-destructive variation branch first!
+  if (!isViewingLive() || net.mode !== 'local') {
+    enterAnalysisVariationAtPly(viewPly);
+  } else if (gameState.status !== 'playing') {
+    return false;
+  }
+
+  // Carry forward eval smoothly when following line #1
+  const origEvalCp = lineObj.evalCp;
+  const origMateIn = lineObj.mateIn;
+  let moved = false;
+
+  for (let i = 0; i < count; i++) {
+    if (gameState.status !== 'playing') break;
+    const mv = i === 0 && lineObj.move && ucis.length === 0
+      ? lineObj.move
+      : parseUciMoveForState(ucis[i], gameState);
+    if (!mv) break;
+    const next = applyMove(gameState, mv);
+    if (!next) break;
+    gameState = next;
+    viewPly = gameState.moveHistory.length;
+    moved = true;
+  }
+
+  if (moved) {
+    analysisState.expectedContinuation = {
+      nextKey: computeBoardTurnSig(gameState),
+      evalCp: origEvalCp,
+      mateIn: origMateIn,
+      depth: Math.max(8, analysisState.depth || 10)
+    };
+    clearSelection();
+    clearAnnotations();
+    playSound('moveSelf');
+    renderAll();
+  }
+  return moved;
 }
 
 function cpToWhiteWinPct(cp) {
@@ -367,17 +557,21 @@ function formatEvalText(evalCp, mateIn) {
   return (pawns > 0 ? '+' : '') + pawns.toFixed(1);
 }
 
-function formatUciPvToSan(state, pvStr, maxMoves = 6) {
+function parseUciPvToSteps(state, pvStr, maxMoves = 8) {
   const tokens = String(pvStr || '').trim().split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) return '';
+  if (tokens.length === 0) return { ucis: [], sans: [], text: '' };
   let cur = makeFastSearchState(state);
   const vDef = getVariantDef(cur);
-  const out = [];
+  const ucis = [];
+  const sans = [];
   for (let i = 0; i < Math.min(tokens.length, maxMoves); i++) {
     const uci = tokens[i];
     const mv = parseUciMoveForState(uci, cur);
     if (!mv) {
-      if (out.length === 0) out.push(uci);
+      if (sans.length === 0) {
+        ucis.push(uci);
+        sans.push(uci);
+      }
       break;
     }
     const next = applyFastSearchMove(cur, mv);
@@ -394,11 +588,16 @@ function formatUciPvToSan(state, pvStr, maxMoves = 6) {
         san = formatMoveSAN(cur, mv, next || cur);
       }
     } catch (_) {}
-    out.push(san);
+    ucis.push(uci);
+    sans.push(san);
     if (!next || next.status !== 'playing') break;
     cur = next;
   }
-  return out.join(' ');
+  return { ucis, sans, text: sans.join(' ') };
+}
+
+function formatUciPvToSan(state, pvStr, maxMoves = 6) {
+  return parseUciPvToSteps(state, pvStr, maxMoves).text;
 }
 
 function buildArrowFromResolvedMove(move, turnColor) {
@@ -453,7 +652,9 @@ function areArrowsSameMove(a, b) {
     a.from?.r === b.from?.r &&
     a.from?.c === b.from?.c &&
     a.to?.r === b.to?.r &&
-    a.to?.c === b.to?.c
+    a.to?.c === b.to?.c &&
+    Boolean(a.isTeleport) === Boolean(b.isTeleport) &&
+    Boolean(a.isRewind) === Boolean(b.isRewind)
   );
 }
 
@@ -461,11 +662,12 @@ async function runSinglePositionEngineQuery(state, options = {}) {
   const variant = state.variant || 'standard';
   const kind = getAnalysisEngineKind(variant);
   const movetime = options.movetime || 1100;
+  const maxDepth = Number.isFinite(options.maxDepth) ? Math.max(1, Math.floor(options.maxDepth)) : 0;
+  const infinite = Boolean(options.infinite);
   const multiPv = options.multiPv || 3;
   const onUpdate = typeof options.onUpdate === 'function' ? options.onUpdate : null;
   const isStale = typeof options.isStale === 'function' ? options.isStale : () => false;
 
-  // Never send a kingless board (e.g. Laser King / King Captured) to Stockfish WASM!
   if ((kind === 'sf19' || kind === 'sfmv') && !hasBothKingsOnBoard(state.board)) {
     const mk = getMissingKingEval(state.board);
     return { depth: 0, evalCp: mk.evalCp, mateIn: mk.mateIn, bestMove: null, lines: [] };
@@ -475,23 +677,39 @@ async function runSinglePositionEngineQuery(state, options = {}) {
     const rt = analysisUciRuntimes[kind];
     const worker = await ensureAnalysisUciReady(kind);
     if (!worker) {
-      // Synchronous Node/fallback
-      const res = findBestTier2BotMove(state, state.turn, { elo: 3200, timeBudgetMs: Math.min(movetime, 450) });
-      const norm = normalizeEvalToWhite(res.evalCp || 0, null, state.turn);
-      const san = res.move ? formatUciPvToSan(state, '', 1) || (typeof formatMoveSAN === 'function' ? formatMoveSAN(state, res.move, applyFastSearchMove(state, res.move) || state) : '') : '';
+      const res = findBestTier2BotMove(state, state.turn, {
+        elo: 3200,
+        timeBudgetMs: Math.min(movetime, 450),
+        maxDepth: maxDepth || undefined,
+        multiPv
+      });
+      const rawCands = Array.isArray(res.cands) && res.cands.length > 0 ? res.cands : [];
+      const lines = rawCands.map((c) => {
+        const norm = normalizeEvalToWhite(c.score || 0, null, state.turn);
+        const mv = parseUciMoveForState(c.uci, state);
+        const steps = parseUciPvToSteps(state, c.pv || c.uci, 7);
+        return {
+          uci: c.uci,
+          move: mv,
+          evalCp: norm.evalCp,
+          mateIn: norm.mateIn,
+          pvUcis: steps.ucis,
+          pvSans: steps.sans,
+          pvText: steps.text
+        };
+      }).filter((l) => l.move);
+      const normTop = normalizeEvalToWhite(res.evalCp || 0, null, state.turn);
       return {
         depth: res.depth || 1,
-        evalCp: norm.evalCp,
-        mateIn: norm.mateIn,
-        bestMove: res.move || null,
-        lines: res.move ? [{ uci: '', move: res.move, evalCp: norm.evalCp, mateIn: norm.mateIn, pvText: san }] : []
+        evalCp: lines[0] ? lines[0].evalCp : normTop.evalCp,
+        mateIn: lines[0] ? lines[0].mateIn : normTop.mateIn,
+        bestMove: res.move || lines[0]?.move || null,
+        lines
       };
     }
 
     const myQuerySeq = ++rt.querySeq;
 
-    // Drain any in-flight search completely before starting the next FEN so stale info/bestmove
-    // from a previous ply can NEVER leak into or flip the sign of this position!
     while (rt.activeQuery) {
       const prev = rt.activeQuery;
       prev.abort();
@@ -504,6 +722,8 @@ async function runSinglePositionEngineQuery(state, options = {}) {
     const fen = stateToFEN(state, isZh);
     const legalCount = getAllLegalMoves(state, state.turn).length;
     const effectiveMultiPv = Math.max(1, Math.min(multiPv, Math.max(1, legalCount)));
+    const targetDepth = infinite ? (maxDepth || 30) : maxDepth;
+    const guardMs = infinite ? Math.max(28000, movetime) : movetime + 3500;
 
     return new Promise((resolve) => {
       const pvMap = new Map();
@@ -513,6 +733,7 @@ async function runSinglePositionEngineQuery(state, options = {}) {
       let goSent = false;
       let stopSent = false;
       let lastEmitPerf = 0;
+      let lastEmittedDepth = 0;
       let abortDrainTimer = null;
       let resolveDone = null;
       const donePromise = new Promise((r) => {
@@ -527,12 +748,15 @@ async function runSinglePositionEngineQuery(state, options = {}) {
         if (sorted.length === 0 && fallbackBestUci) {
           const mv = parseUciMoveForState(fallbackBestUci, state);
           if (mv) {
+            const steps = parseUciPvToSteps(state, fallbackBestUci, 4);
             sorted.push({
               uci: fallbackBestUci,
               move: mv,
               evalCp: 0,
               mateIn: null,
-              pvText: formatUciPvToSan(state, fallbackBestUci, 4)
+              pvUcis: steps.ucis,
+              pvSans: steps.sans,
+              pvText: steps.text
             });
           }
         }
@@ -574,7 +798,6 @@ async function runSinglePositionEngineQuery(state, options = {}) {
         abort() {
           aborted = true;
           if (!goSent) {
-            // Still waiting for readyok before go -> wait briefly for readyok or finish immediately
             if (!abortDrainTimer) {
               abortDrainTimer = setTimeout(() => finish('', true), 180);
             }
@@ -594,9 +817,20 @@ async function runSinglePositionEngineQuery(state, options = {}) {
       rt.activeQuery = queryHandle;
 
       const guardTimer = setTimeout(() => {
-        queryHandle.abort();
-        setTimeout(() => finish('', aborted), 220);
-      }, movetime + 3500);
+        if (infinite) {
+          // Graceful idle completion after reaching time cap — return best deep result found so far!
+          if (!stopSent) {
+            stopSent = true;
+            try {
+              worker.postMessage('stop');
+            } catch (_) {}
+          }
+          setTimeout(() => finish('', false), 260);
+        } else {
+          queryHandle.abort();
+          setTimeout(() => finish('', aborted), 220);
+        }
+      }, guardMs);
 
       const onMsg = (ev) => {
         if (settled) return;
@@ -604,7 +838,6 @@ async function runSinglePositionEngineQuery(state, options = {}) {
         for (const line of text.split(/\r?\n/)) {
           if (!line) continue;
 
-          // Gate: discard ALL straggler info/bestmove lines until THIS position's readyok arrives!
           if (!goSent) {
             if (line.includes('readyok')) {
               if (aborted || myQuerySeq !== rt.querySeq || isStale()) {
@@ -613,7 +846,13 @@ async function runSinglePositionEngineQuery(state, options = {}) {
               }
               goSent = true;
               try {
-                worker.postMessage(`go movetime ${movetime}`);
+                if (infinite) {
+                  worker.postMessage(`go depth ${targetDepth}`);
+                } else if (targetDepth > 0) {
+                  worker.postMessage(`go depth ${targetDepth} movetime ${movetime}`);
+                } else {
+                  worker.postMessage(`go movetime ${movetime}`);
+                }
               } catch (_) {
                 finish('', true);
               }
@@ -640,7 +879,6 @@ async function runSinglePositionEngineQuery(state, options = {}) {
 
             const pvStr = pvMatch[1].trim();
             const firstUci = pvStr.split(/\s+/)[0];
-            // Validate strictly against the exact current state & side-to-move!
             const resolvedMove = parseUciMoveForState(firstUci, state);
             if (!resolvedMove) continue;
 
@@ -650,20 +888,34 @@ async function runSinglePositionEngineQuery(state, options = {}) {
               scMatch[1] === 'mate'
                 ? normalizeEvalToWhite(0, rawVal, state.turn)
                 : normalizeEvalToWhite(rawVal, null, state.turn);
+            const steps = parseUciPvToSteps(state, pvStr, 8);
 
             pvMap.set(idx, {
               uci: firstUci,
               move: resolvedMove,
               evalCp: norm.evalCp,
               mateIn: norm.mateIn,
-              pvText: formatUciPvToSan(state, pvStr, 6),
+              pvUcis: steps.ucis,
+              pvSans: steps.sans,
+              pvText: steps.text,
               depth: d
             });
 
-            if (onUpdate && !isBound && d >= 5 && (idx === 1 || idx === 2)) {
+            // Synchronized MultiPV emission: wait until the full MultiPV batch at depth `d` completes
+            // (eliminates partial-depth MultiPV tearing & Eval Bar jumps!)
+            if (onUpdate && !isBound && d >= 6 && idx === effectiveMultiPv) {
+              let allAtDepth = true;
+              for (let k = 1; k <= effectiveMultiPv; k++) {
+                const entry = pvMap.get(k);
+                if (!entry || entry.depth < d) {
+                  allAtDepth = false;
+                  break;
+                }
+              }
               const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
-              if (now - lastEmitPerf >= 80 || idx === 2) {
+              if (allAtDepth && (d > lastEmittedDepth || now - lastEmitPerf >= 120)) {
                 lastEmitPerf = now;
+                lastEmittedDepth = d;
                 onUpdate(buildPayload());
               }
             }
@@ -686,22 +938,38 @@ async function runSinglePositionEngineQuery(state, options = {}) {
     });
   }
 
-  // Apex WASM worker for Cannibal, Schrödinger, Secret Queen, Dice, Fog, Premove
+  // Apex WASM / Tier-2 worker (Cannibal, Trapdoor, Schrödinger, Secret Queen, Dice, Fog, Premove, Teleport, Rewind)
   return new Promise((resolve) => {
     const worker = ensureAnalysisWorker(kind);
     if (!worker) {
-      const res = findBestTier2BotMove(state, state.turn, { elo: 3200, timeBudgetMs: Math.min(movetime, 450) });
-      const norm = normalizeEvalToWhite(res.evalCp || 0, null, state.turn);
-      const san =
-        res.move && typeof formatMoveSAN === 'function'
-          ? formatMoveSAN(state, res.move, applyFastSearchMove(state, res.move) || state)
-          : '';
+      const res = findBestTier2BotMove(state, state.turn, {
+        elo: 3200,
+        timeBudgetMs: Math.min(movetime, 450),
+        maxDepth: maxDepth || undefined,
+        multiPv
+      });
+      const rawCands = Array.isArray(res.cands) && res.cands.length > 0 ? res.cands : [];
+      const lines = rawCands.map((c) => {
+        const norm = normalizeEvalToWhite(c.score || 0, null, state.turn);
+        const mv = parseUciMoveForState(c.uci, state);
+        const steps = parseUciPvToSteps(state, c.pv || c.uci, 7);
+        return {
+          uci: c.uci,
+          move: mv,
+          evalCp: norm.evalCp,
+          mateIn: norm.mateIn,
+          pvUcis: steps.ucis,
+          pvSans: steps.sans,
+          pvText: steps.text
+        };
+      }).filter((l) => l.move);
+      const normTop = normalizeEvalToWhite(res.evalCp || 0, null, state.turn);
       resolve({
         depth: res.depth || 1,
-        evalCp: norm.evalCp,
-        mateIn: norm.mateIn,
-        bestMove: res.move || null,
-        lines: res.move ? [{ uci: '', move: res.move, evalCp: norm.evalCp, mateIn: norm.mateIn, pvText: san }] : []
+        evalCp: lines[0] ? lines[0].evalCp : normTop.evalCp,
+        mateIn: lines[0] ? lines[0].mateIn : normTop.mateIn,
+        bestMove: res.move || lines[0]?.move || null,
+        lines
       });
       return;
     }
@@ -719,7 +987,7 @@ async function runSinglePositionEngineQuery(state, options = {}) {
         cleanup();
         resolve(null);
       }
-    }, movetime + 4000);
+    }, movetime + 4500);
 
     const onApexMsg = (ev) => {
       const data = ev && ev.data ? ev.data : {};
@@ -737,12 +1005,15 @@ async function runSinglePositionEngineQuery(state, options = {}) {
         .filter((l) => l && l.move)
         .map((l) => {
           const norm = normalizeEvalToWhite(l.score || 0, null, state.turn);
+          const steps = parseUciPvToSteps(state, l.pv || l.uci || '', 8);
           return {
             uci: l.uci || '',
             move: l.move,
             evalCp: norm.evalCp,
             mateIn: norm.mateIn,
-            pvText: formatUciPvToSan(state, l.pv || l.uci || '', 6)
+            pvUcis: steps.ucis,
+            pvSans: steps.sans,
+            pvText: steps.text
           };
         });
       const normTop = normalizeEvalToWhite(data.evalCp || 0, null, state.turn);
@@ -762,31 +1033,66 @@ async function runSinglePositionEngineQuery(state, options = {}) {
       state,
       botColor: state.turn,
       multiPv,
+      maxDepth: maxDepth || 0,
       timeBudgetMs: movetime
     });
   });
 }
 
-function applyAnalysisResult(res, turnColor) {
+function applyAnalysisResult(res, stateOrTurn, options = {}) {
   if (!res) return;
-  analysisState.depth = res.depth || 0;
-  analysisState.evalCp = res.evalCp || 0;
-  analysisState.mateIn = res.mateIn !== undefined ? res.mateIn : null;
-  analysisState.lines = res.lines || [];
-  const primaryMove = res.lines?.[0]?.move || res.bestMove || null;
-  const primaryArrow = buildArrowFromResolvedMove(primaryMove, turnColor);
-  let secondaryArrow = null;
-  if (Array.isArray(res.lines) && res.lines.length > 1) {
-    for (let i = 1; i < res.lines.length; i++) {
-      const cand = buildArrowFromResolvedMove(res.lines[i]?.move, turnColor);
-      if (cand && !areArrowsSameMove(primaryArrow, cand)) {
-        secondaryArrow = cand;
-        break;
-      }
+  const stateObj = typeof stateOrTurn === 'object' && stateOrTurn ? stateOrTurn : null;
+  const turnColor = stateObj ? stateObj.turn : stateOrTurn || 'w';
+  const evalOnly = Boolean(options.evalOnly);
+  const resDepth = res.depth || 0;
+  const hasMate = res.mateIn !== null && res.mateIn !== undefined;
+
+  // Keep Eval Bar rock-solid if we have a warm PV continuation from the previous ply
+  // and this update is still shallow (< minEvalUpdateDepth) without a forced mate!
+  const allowEvalBarUpdate = hasMate || resDepth >= (analysisState.minEvalUpdateDepth || 0);
+  if (allowEvalBarUpdate) {
+    analysisState.evalCp = res.evalCp || 0;
+    analysisState.mateIn = res.mateIn !== undefined ? res.mateIn : null;
+    if (resDepth >= (analysisState.minEvalUpdateDepth || 0)) {
+      analysisState.minEvalUpdateDepth = 0;
     }
   }
-  analysisState.bestArrow = primaryArrow;
-  analysisState.secondArrow = secondaryArrow;
+
+  analysisState.depth = resDepth;
+
+  if (!evalOnly) {
+    analysisState.lines = res.lines || [];
+    const primaryMove = res.lines?.[0]?.move || res.bestMove || null;
+    const primaryArrow = buildArrowFromResolvedMove(primaryMove, turnColor);
+    let secondaryArrow = null;
+    if (Array.isArray(res.lines) && res.lines.length > 1) {
+      for (let i = 1; i < res.lines.length; i++) {
+        const cand = buildArrowFromResolvedMove(res.lines[i]?.move, turnColor);
+        if (cand && !areArrowsSameMove(primaryArrow, cand)) {
+          secondaryArrow = cand;
+          break;
+        }
+      }
+    }
+    analysisState.bestArrow = primaryArrow;
+    analysisState.secondArrow = secondaryArrow;
+
+    // Save warm PV continuation prediction for seamless Eval Bar stability if user plays line #1!
+    if (stateObj && primaryMove && (resDepth >= 7 || hasMate)) {
+      try {
+        const afterBest = applyFastSearchMove(stateObj, primaryMove);
+        if (afterBest) {
+          analysisState.expectedContinuation = {
+            nextKey: computeBoardTurnSig(afterBest),
+            evalCp: res.evalCp || 0,
+            mateIn: res.mateIn !== undefined ? res.mateIn : null,
+            depth: resDepth
+          };
+        }
+      } catch (_) {}
+    }
+  }
+
   renderAnalysisUI();
   if (typeof renderArrowsOverlay === 'function') renderArrowsOverlay();
 }
@@ -797,17 +1103,33 @@ function triggerLiveAnalysisIfNeeded() {
   if (typeof isLaserResolvingNow === 'function' && isLaserResolvingNow()) return;
 
   const state = buildStateAtPly(viewPly);
-  const posKey = `${state.variant}|${viewPly}|${computePositionKey(state)}`;
+  const posKey = computeAnalysisPositionKey(state, viewPly);
   if (posKey === analysisState.lastAnalyzedKey && !analysisState.analyzing) {
     renderAnalysisUI();
     return;
   }
   analysisState.lastAnalyzedKey = posKey;
   analysisState.engineLabel = getAnalysisEngineDisplayName(state.variant);
+  analysisState.diceAwaitingRoll = false;
+  analysisState.teleportRecommendations = [];
+  analysisState.teleportPickColor = null;
 
-  // Immediately clear stale arrows from previous ply (or preview review result smoothly if reviewed!)
+  // Immediately clear stale arrows from previous ply
   analysisState.bestArrow = null;
   analysisState.secondArrow = null;
+
+  // Check if user played our predicted #1 move (warm continuation -> ZERO shallow eval flicker!)
+  const curBoardSig = computeBoardTurnSig(state);
+  const exp = analysisState.expectedContinuation;
+  if (exp && exp.nextKey === curBoardSig) {
+    analysisState.evalCp = exp.evalCp;
+    analysisState.mateIn = exp.mateIn;
+    analysisState.minEvalUpdateDepth = Math.min(9, Math.max(7, (exp.depth || 10) - 3));
+  } else {
+    analysisState.minEvalUpdateDepth = 0;
+  }
+
+  // Preview completed Game Review eval immediately when stepping through reviewed moves
   if (
     analysisState.review.done &&
     Array.isArray(analysisState.review.evals) &&
@@ -821,15 +1143,39 @@ function triggerLiveAnalysisIfNeeded() {
     }
   }
 
-  // Handle kingless terminal states (e.g. Laser Chess King lasered / Fog King captured) without calling Stockfish
+  // 1. Teleport Chess Exit-Square Setup Phase -> Dynamic 64-Square Solver + Top-10 Variety!
+  if (state.variant === 'teleport' && state.status === 'teleport_pick') {
+    stopAnalysisWorkers();
+    analysisState.reqId += 1;
+    analysisState.analyzing = false;
+    analysisState.depth = 0;
+    analysisState.lines = [];
+    const pickColor =
+      net.mode === 'online' || net.mode === 'bot'
+        ? net.myColor
+        : !state.teleporters?.w?.picked
+          ? 'w'
+          : 'b';
+    analysisState.teleportPickColor = pickColor;
+    analysisState.teleportRecommendations =
+      typeof evaluateAllTeleportExitSquares === 'function'
+        ? evaluateAllTeleportExitSquares(state, pickColor).slice(0, 10)
+        : [];
+    analysisState.evalCp = 0;
+    analysisState.mateIn = null;
+    renderAnalysisUI();
+    if (typeof renderArrowsOverlay === 'function') renderArrowsOverlay();
+    return;
+  }
+
+  // 2. Kingless terminal states (Laser King / Fog King / Trapdoor King fall) -> instant exact eval!
   if (!hasBothKingsOnBoard(state.board)) {
+    stopAnalysisWorkers();
     const mk = getMissingKingEval(state.board);
     analysisState.reqId += 1;
     analysisState.analyzing = false;
     analysisState.depth = 0;
     analysisState.lines = [];
-    analysisState.bestArrow = null;
-    analysisState.secondArrow = null;
     analysisState.evalCp = mk.evalCp;
     analysisState.mateIn = mk.mateIn;
     renderAnalysisUI();
@@ -837,9 +1183,11 @@ function triggerLiveAnalysisIfNeeded() {
     return;
   }
 
+  // 3. Laser Chess Mandatory King Capture -> immediate exact win arrow!
   if (typeof isLaserChessState === 'function' && isLaserChessState(state)) {
     const kCaps = getLaserKingCaptureMoves(state, state.turn);
     if (kCaps.length > 0) {
+      stopAnalysisWorkers();
       analysisState.reqId += 1;
       analysisState.analyzing = false;
       analysisState.engineLabel = 'Stockfish 19';
@@ -849,27 +1197,73 @@ function triggerLiveAnalysisIfNeeded() {
       analysisState.mateIn = 1 * sign;
       analysisState.bestArrow = buildArrowFromResolvedMove(kCaps[0], state.turn);
       analysisState.secondArrow = kCaps.length > 1 ? buildArrowFromResolvedMove(kCaps[1], state.turn) : null;
-      analysisState.lines = kCaps.slice(0, 3).map((m) => ({
-        uci: '',
-        move: m,
-        evalCp: analysisState.evalCp,
-        mateIn: analysisState.mateIn,
-        pvText: `Capture King (${coordToAlgebraic(m.from.r, m.from.c)}x${coordToAlgebraic(m.to.r, m.to.c)})`
-      }));
+      analysisState.lines = kCaps.slice(0, 3).map((m) => {
+        const txt = `Capture King (${coordToAlgebraic(m.from.r, m.from.c)}x${coordToAlgebraic(m.to.r, m.to.c)})`;
+        return {
+          uci: '',
+          move: m,
+          evalCp: analysisState.evalCp,
+          mateIn: analysisState.mateIn,
+          pvUcis: [],
+          pvSans: [txt],
+          pvText: txt
+        };
+      });
       renderAnalysisUI();
       if (typeof renderArrowsOverlay === 'function') renderArrowsOverlay();
       return;
     }
   }
 
-  const legal = getAllLegalMoves(state, state.turn);
-  if (legal.length === 0) {
+  // 4. Dice Chess: Unrolled turn -> prompt user to roll dice while still evaluating board for Eval Bar!
+  if (state.variant === 'dice' && state.status === 'playing' && (!state.dice || state.dice.rolled === false)) {
+    if (analysisState.debounceTimer) clearTimeout(analysisState.debounceTimer);
+    stopAnalysisWorkers();
+    const reqId = ++analysisState.reqId;
+    analysisState.diceAwaitingRoll = true;
+    analysisState.analyzing = true;
+    analysisState.lines = [];
+    renderAnalysisUI();
+    if (typeof renderArrowsOverlay === 'function') renderArrowsOverlay();
+
+    analysisState.debounceTimer = setTimeout(async () => {
+      analysisState.debounceTimer = null;
+      if (!analysisState.enabled || reqId !== analysisState.reqId) return;
+      const evalProbe = cloneState(state);
+      evalProbe.dice = { values: [6, 6], rolled: true, isDoubles: true, noLegalMoves: false };
+      const res = await runSinglePositionEngineQuery(evalProbe, {
+        movetime: 650,
+        multiPv: 1,
+        isStale: () => !analysisState.enabled || reqId !== analysisState.reqId
+      });
+      if (!analysisState.enabled || reqId !== analysisState.reqId) return;
+      analysisState.analyzing = false;
+      if (res) applyAnalysisResult(res, evalProbe, { evalOnly: true });
+      else renderAnalysisUI();
+    }, 70);
+    return;
+  }
+
+  // 5. Dice Chess: Rolled dice have 0 legal moves (Pass Turn)
+  if (state.variant === 'dice' && state.status === 'playing' && state.dice?.noLegalMoves) {
+    stopAnalysisWorkers();
     analysisState.reqId += 1;
     analysisState.analyzing = false;
     analysisState.depth = 0;
     analysisState.lines = [];
-    analysisState.bestArrow = null;
-    analysisState.secondArrow = null;
+    renderAnalysisUI();
+    if (typeof renderArrowsOverlay === 'function') renderArrowsOverlay();
+    return;
+  }
+
+  // 6. Terminal / 0 legal moves
+  const legal = getAllLegalMoves(state, state.turn);
+  if (legal.length === 0) {
+    stopAnalysisWorkers();
+    analysisState.reqId += 1;
+    analysisState.analyzing = false;
+    analysisState.depth = 0;
+    analysisState.lines = [];
     if (isInCheck(state, state.turn) && !getVariantDef(state).royalCaptureWins) {
       const winSign = state.turn === 'w' ? -1 : 1;
       analysisState.evalCp = 29000 * winSign;
@@ -907,42 +1301,72 @@ function triggerLiveAnalysisIfNeeded() {
 
     const kind = getAnalysisEngineKind(state.variant);
     if (kind === 'apex') {
-      // Progressive 2-pass update for Apex WASM: fast instant pass -> deep God-Mode pass!
-      const fast = await runSinglePositionEngineQuery(state, {
-        movetime: 220,
-        multiPv: 3,
-        isStale: () => !analysisState.enabled || reqId !== analysisState.reqId
-      });
-      if (!analysisState.enabled || reqId !== analysisState.reqId) return;
-      if (fast) applyAnalysisResult(fast, state.turn);
+      // Continuous progressive deepening while user stays idle on position!
+      // Keeps the 32MB WASM TT warm across passes so depth climbs smoothly (d10 -> d14 -> d18 -> d24+)!
+      const isJsTier2 = state.variant === 'teleport' || state.variant === 'rewind';
+      const budgets = isJsTier2
+        ? [260, 750, 1500, 2400, 3600]
+        : [200, 850, 1800, 3200, 5000, 7500];
+      const maxCapDepth = isJsTier2 ? 10 : 28;
+      const startPerf = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+      let curDepth = 0;
 
-      const deep = await runSinglePositionEngineQuery(state, {
-        movetime: 1700,
-        multiPv: 3,
-        isStale: () => !analysisState.enabled || reqId !== analysisState.reqId
-      });
-      if (!analysisState.enabled || reqId !== analysisState.reqId) return;
-      analysisState.analyzing = false;
-      if (deep) applyAnalysisResult(deep, state.turn);
-      else renderAnalysisUI();
+      for (let pass = 0; pass < budgets.length; pass++) {
+        if (!analysisState.enabled || reqId !== analysisState.reqId) return;
+        const elapsed =
+          (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now()) - startPerf;
+        if (pass >= 2 && elapsed >= 25000) break;
+
+        const targetDepth =
+          pass === 0
+            ? isJsTier2 ? 3 : 10
+            : Math.min(maxCapDepth, Math.max(curDepth + (isJsTier2 ? 1 : 2), pass === 1 ? 12 : curDepth + 2));
+
+        const res = await runSinglePositionEngineQuery(state, {
+          movetime: budgets[pass],
+          maxDepth: targetDepth,
+          multiPv: 3,
+          isStale: () => !analysisState.enabled || reqId !== analysisState.reqId
+        });
+        if (!analysisState.enabled || reqId !== analysisState.reqId) return;
+
+        if (res) {
+          applyAnalysisResult(res, state);
+          curDepth = Math.max(curDepth, res.depth || 0);
+          const hasForcedMate = res.mateIn !== null && res.mateIn !== undefined;
+          if (curDepth >= maxCapDepth || (hasForcedMate && curDepth >= 10 && pass >= 1)) {
+            break;
+          }
+          // If worker timed out before reaching targetDepth on a later heavy pass, still allow one more deeper pass up to budget cap
+        } else {
+          break;
+        }
+      }
+
+      if (analysisState.enabled && reqId === analysisState.reqId) {
+        analysisState.analyzing = false;
+        renderAnalysisUI();
+      }
     } else {
-      // Streaming UCI Stockfish 19 / Crazyhouse
+      // Continuous Infinite Deepening for Stockfish 19 & Stockfish ZH (up to depth 30 / 30s idle cap!)
       const res = await runSinglePositionEngineQuery(state, {
-        movetime: 1800,
+        infinite: true,
+        maxDepth: 30,
+        movetime: 30000,
         multiPv: 3,
         isStale: () => !analysisState.enabled || reqId !== analysisState.reqId,
         onUpdate: (partial) => {
           if (analysisState.enabled && reqId === analysisState.reqId) {
-            applyAnalysisResult(partial, state.turn);
+            applyAnalysisResult(partial, state);
           }
         }
       });
       if (!analysisState.enabled || reqId !== analysisState.reqId) return;
       analysisState.analyzing = false;
-      if (res) applyAnalysisResult(res, state.turn);
+      if (res) applyAnalysisResult(res, state);
       else renderAnalysisUI();
     }
-  }, 80);
+  }, 65);
 }
 
 function applySecretAssistResult(res, showArrow, turnColor) {
@@ -1004,17 +1428,14 @@ function triggerSecretAssistIfNeeded() {
     return;
   }
 
-  // On opponent's turn in hidden-board modes (Fog / Premove), keep last known eval without peeking
   if (!showArrow && (vDef.fogOfWar || vDef.premoveChess)) {
     return;
   }
 
-  // Wait for Laser Chess grading/animation to settle before running secret assist
   if (typeof isLaserResolvingNow === 'function' && isLaserResolvingNow()) {
     return;
   }
 
-  // Mandatory King Capture in Laser Chess -> point straight at capturing the exposed King!
   if (typeof isLaserChessState === 'function' && isLaserChessState(gameState)) {
     const kCaps = getLaserKingCaptureMoves(gameState, gameState.turn);
     if (kCaps.length > 0) {
@@ -1056,7 +1477,7 @@ function triggerSecretAssistIfNeeded() {
       if (fast) applySecretAssistResult(fast, allowArrow, masked.turn);
 
       const deep = await runSinglePositionEngineQuery(masked, {
-        movetime: allowArrow ? 1400 : 650,
+        movetime: allowArrow ? 1500 : 650,
         multiPv: 1,
         isStale: () => !isSecretEvalVisible() || sReq !== analysisState.secretReqId
       });
@@ -1064,7 +1485,7 @@ function triggerSecretAssistIfNeeded() {
       if (deep) applySecretAssistResult(deep, allowArrow, masked.turn);
     } else {
       const res = await runSinglePositionEngineQuery(masked, {
-        movetime: allowArrow ? 1200 : 650,
+        movetime: allowArrow ? 1300 : 650,
         multiPv: 1,
         isStale: () => !isSecretEvalVisible() || sReq !== analysisState.secretReqId,
         onUpdate: (partial) => {
@@ -1079,7 +1500,12 @@ function triggerSecretAssistIfNeeded() {
   }, 60);
 }
 
+// ============================================================================
+// FULL CHESS.COM 11-TIER GAME REVIEW FOR EVERY VARIANT (ALL 12 VARIANTS!)
+// ============================================================================
+
 function clearGameReviewData() {
+  analysisState.branchOrigin = null;
   analysisState.review.running = false;
   analysisState.review.progress = 0;
   analysisState.review.total = 0;
@@ -1093,19 +1519,130 @@ function clearGameReviewData() {
 }
 
 function classifyMoveQuality(winDrop, isBestMove) {
-  if (isBestMove || winDrop <= 0.6) return { tag: 'best', label: 'Best', symbol: '!' };
+  if (isBestMove || winDrop <= 0.6) return { tag: 'best', label: 'Best', symbol: '*' };
   if (winDrop <= 2.8) return { tag: 'excellent', label: 'Excellent', symbol: '+' };
-  if (winDrop <= 5.8) return { tag: 'good', label: 'Good', symbol: '=' };
+  if (winDrop <= 5.8) return { tag: 'good', label: 'Good', symbol: 'ok' };
   if (winDrop <= 11.5) return { tag: 'inaccuracy', label: 'Inaccuracy', symbol: '?!' };
   if (winDrop <= 22.0) return { tag: 'mistake', label: 'Mistake', symbol: '?' };
   return { tag: 'blunder', label: 'Blunder', symbol: '??' };
+}
+
+function detectReviewSacrifice(prevState, afterState, frame, moverColor) {
+  if (!prevState || !afterState || !frame?.lastMove?.to) return false;
+  const to = frame.lastMove.to;
+  const destCode = afterState.board[to.r]?.[to.c];
+  if (!destCode || getPieceColor(destCode) !== moverColor) return false;
+  const movedType = getPieceType(destCode);
+  if (movedType === 'p' || movedType === 'k') return false;
+
+  const movedVal = PIECE_DEFS[movedType]?.value || 0;
+  if (movedVal < 3) return false;
+
+  // Check if piece stepped onto a square attacked by enemy and worth strictly more than any piece captured
+  const enemy = moverColor === 'w' ? 'b' : 'w';
+  const prevCapCode = prevState.board[to.r]?.[to.c];
+  const capturedVal = prevCapCode && getPieceColor(prevCapCode) === enemy
+    ? PIECE_DEFS[getPieceType(prevCapCode)]?.value || 0
+    : 0;
+  if (capturedVal >= movedVal) return false;
+
+  // Is destination attacked by enemy (either undefended or attacked by a lower-value piece)?
+  const attackedByEnemy = isSquareAttacked(afterState, to.r, to.c, enemy);
+  if (!attackedByEnemy) return false;
+  const defendedByOwn = isSquareAttacked(afterState, to.r, to.c, moverColor);
+  if (!defendedByOwn) return true;
+
+  // Even if defended, check if attacked by an enemy pawn or lower-value minor piece
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const ec = afterState.board[r]?.[c];
+      if (!ec || getPieceColor(ec) !== enemy) continue;
+      const ev = PIECE_DEFS[getPieceType(ec)]?.value || 0;
+      if (ev > 0 && ev < movedVal) {
+        const attacks = generatePseudoMoves(afterState, r, c, true);
+        if (attacks.some((m) => m.to.r === to.r && m.to.c === to.c)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function classifyReviewMoveRich(ctx) {
+  const {
+    ply,
+    variant,
+    legalCount,
+    beforeWin,
+    afterWin,
+    winDrop,
+    secondGap,
+    isBestMove,
+    isCheckmate,
+    isSacrifice,
+    missedMate,
+    blunderedMate,
+    isBookOpening
+  } = ctx;
+
+  // 1. Forced (only 1 legal move!)
+  if (legalCount === 1) {
+    return { tag: 'forced', ...REVIEW_TIER_STYLES.forced };
+  }
+
+  // 2. Book (opening theory in early plies with strong play!)
+  if (isBookOpening && ply <= 8 && winDrop <= 2.4 && !isSacrifice && !isCheckmate) {
+    return { tag: 'book', ...REVIEW_TIER_STYLES.book };
+  }
+
+  // 3. Brilliant (best/near-best true piece sacrifice that is not already completely winning!)
+  if (
+    (isBestMove || winDrop <= 1.2) &&
+    isSacrifice &&
+    afterWin >= 42 &&
+    beforeWin <= 84 &&
+    (secondGap >= 5.5 || afterWin >= 68)
+  ) {
+    return { tag: 'brilliant', ...REVIEW_TIER_STYLES.brilliant };
+  }
+
+  // 4. Great (best/near-best ONLY move that swings or saves the game by >= 11 win%!)
+  if (
+    (isBestMove || winDrop <= 1.0) &&
+    secondGap >= 11.0 &&
+    afterWin >= 35 &&
+    beforeWin <= 88
+  ) {
+    return { tag: 'great', ...REVIEW_TIER_STYLES.great };
+  }
+
+  // 5. Best
+  if (isBestMove || isCheckmate || winDrop <= 0.8) {
+    return { tag: 'best', ...REVIEW_TIER_STYLES.best };
+  }
+
+  // 6. Blunder (walking into forced mate or massive win% collapse)
+  if (blunderedMate || winDrop > 22.0) {
+    return { tag: 'blunder', ...REVIEW_TIER_STYLES.blunder };
+  }
+
+  // 7. Miss (missed a forced mate or decisive winning tactical blow while staying non-losing!)
+  if ((missedMate && afterWin >= 40) || (beforeWin >= 72 && winDrop >= 13.5 && afterWin >= 42)) {
+    return { tag: 'miss', ...REVIEW_TIER_STYLES.miss };
+  }
+
+  // 8. Excellent / Good / Inaccuracy / Mistake
+  if (winDrop <= 2.8) return { tag: 'excellent', ...REVIEW_TIER_STYLES.excellent };
+  if (winDrop <= 5.8) return { tag: 'good', ...REVIEW_TIER_STYLES.good };
+  if (winDrop <= 11.5) return { tag: 'inaccuracy', ...REVIEW_TIER_STYLES.inaccuracy };
+  return { tag: 'mistake', ...REVIEW_TIER_STYLES.mistake };
 }
 
 async function runFullGameReview() {
   const totalPlies = gameState.moveHistory.length;
   if (totalPlies === 0) return;
 
-  // Cancel if already running
   if (analysisState.review.running) {
     analysisState.review.running = false;
     stopAnalysisWorkers();
@@ -1122,9 +1659,12 @@ async function runFullGameReview() {
 
   const evals = new Array(totalPlies + 1).fill(0);
   const mateIns = new Array(totalPlies + 1).fill(null);
+  const secondEvals = new Array(totalPlies + 1).fill(null);
+  const legalCounts = new Array(totalPlies + 1).fill(20);
   const bestAtPly = new Array(totalPlies + 1).fill(null);
   const bestMoves = new Array(totalPlies + 1).fill(null);
   const plyTurns = new Array(totalPlies + 1).fill('w');
+  const plyStates = new Array(totalPlies + 1).fill(null);
   const moves = new Array(totalPlies + 1).fill(null);
 
   for (let ply = 0; ply <= totalPlies; ply++) {
@@ -1133,23 +1673,24 @@ async function runFullGameReview() {
     renderAnalysisUI();
 
     const st = buildStateAtPly(ply);
+    plyStates[ply] = st;
     plyTurns[ply] = st.turn;
 
-    // 1. Kingless terminal position (Laser King / King Captured) -> never feed to Stockfish!
     if (!hasBothKingsOnBoard(st.board)) {
       const mk = getMissingKingEval(st.board);
       evals[ply] = mk.evalCp;
       mateIns[ply] = mk.mateIn;
+      legalCounts[ply] = 0;
       continue;
     }
 
-    // 2. Exposed King Mandatory Capture in Laser Chess -> bypass Stockfish!
     if (typeof isLaserChessState === 'function' && isLaserChessState(st)) {
       const kCaps = getLaserKingCaptureMoves(st, st.turn);
       if (kCaps.length > 0) {
         const sign = st.turn === 'w' ? 1 : -1;
         evals[ply] = 29000 * sign;
         mateIns[ply] = 1 * sign;
+        legalCounts[ply] = kCaps.length;
         bestMoves[ply] = kCaps[0];
         bestAtPly[ply] =
           typeof formatMoveSAN === 'function'
@@ -1160,6 +1701,7 @@ async function runFullGameReview() {
     }
 
     const legal = getAllLegalMoves(st, st.turn);
+    legalCounts[ply] = legal.length;
     if (legal.length === 0) {
       if (isInCheck(st, st.turn) && !getVariantDef(st).royalCaptureWins) {
         const winSign = st.turn === 'w' ? -1 : 1;
@@ -1178,14 +1720,15 @@ async function runFullGameReview() {
     } else {
       const res = await runSinglePositionEngineQuery(st, {
         movetime: 260,
-        multiPv: 1,
+        multiPv: 2,
         isStale: () => !analysisState.review.running || !analysisState.enabled
       });
       if (!analysisState.review.running || !analysisState.enabled) return;
       evals[ply] = res ? res.evalCp : 0;
       mateIns[ply] = res && res.mateIn !== undefined ? res.mateIn : null;
+      secondEvals[ply] = res && res.lines && res.lines.length >= 2 ? res.lines[1].evalCp : null;
       bestMoves[ply] = res?.bestMove || res?.lines?.[0]?.move || null;
-      bestAtPly[ply] = res && res.lines?.[0] ? res.lines[0].pvText.split(' ')[0] : null;
+      bestAtPly[ply] = res && res.lines?.[0] ? (res.lines[0].pvSans?.[0] || res.lines[0].pvText.split(' ')[0]) : null;
     }
   }
 
@@ -1193,13 +1736,25 @@ async function runFullGameReview() {
   let wCount = 0;
   let bAccSum = 0;
   let bCount = 0;
+  const variant = gameState.variant || 'standard';
 
   for (let ply = 1; ply <= totalPlies; ply++) {
     const moverColor = plyTurns[ply - 1] || ((ply - 1) % 2 === 0 ? 'w' : 'b');
-    const beforeWin = cpToWhiteWinPct(evals[ply - 1]);
-    const afterWin = cpToWhiteWinPct(evals[ply]);
-    const moverWinDrop = Math.max(0, moverColor === 'w' ? beforeWin - afterWin : afterWin - beforeWin);
-    const playedSan = String(gameState.moveHistory[ply - 1] || '').replace(/[+#!?]+$/, '');
+    const beforeWhiteWin = cpToWhiteWinPct(evals[ply - 1]);
+    const afterWhiteWin = cpToWhiteWinPct(evals[ply]);
+    const moverBeforeWin = moverColor === 'w' ? beforeWhiteWin : 100 - beforeWhiteWin;
+    const moverAfterWin = moverColor === 'w' ? afterWhiteWin : 100 - afterWhiteWin;
+    const moverWinDrop = Math.max(0, moverBeforeWin - moverAfterWin);
+
+    let secondGap = 0;
+    if (secondEvals[ply - 1] !== null) {
+      const secWhiteWin = cpToWhiteWinPct(secondEvals[ply - 1]);
+      const moverSecWin = moverColor === 'w' ? secWhiteWin : 100 - secWhiteWin;
+      secondGap = Math.max(0, moverBeforeWin - moverSecWin);
+    }
+
+    const rawPlayedSan = String(gameState.moveHistory[ply - 1] || '');
+    const playedSan = rawPlayedSan.replace(/[+#!?]+$/, '');
     const bestSan = String(bestAtPly[ply - 1] || '').replace(/[+#!?]+$/, '');
     const frame = typeof getFrameForPly === 'function' ? getFrameForPly(ply) : gameState.historyFrames[ply];
     const bm = bestMoves[ply - 1];
@@ -1220,8 +1775,53 @@ async function runFullGameReview() {
             Boolean(bm.isRewind) === Boolean(frame.lastMove.isRewind))
     );
     const isBest = coordMatch || Boolean(bestSan && playedSan && playedSan === bestSan);
-    const cls = classifyMoveQuality(moverWinDrop, isBest);
-    moves[ply] = { ...cls, winDrop: moverWinDrop, bestSan };
+    const isCheckmate = rawPlayedSan.endsWith('#');
+
+    const beforeMate = mateIns[ply - 1];
+    const afterMate = mateIns[ply];
+    const moverHadMate =
+      beforeMate !== null && ((moverColor === 'w' && beforeMate > 0) || (moverColor === 'b' && beforeMate < 0));
+    const moverStillHasMate =
+      afterMate !== null && ((moverColor === 'w' && afterMate >= 0 && evals[ply] > 20000) || (moverColor === 'b' && afterMate <= 0 && evals[ply] < -20000));
+    const oppNowHasMate =
+      afterMate !== null && ((moverColor === 'w' && afterMate < 0) || (moverColor === 'b' && afterMate > 0));
+    const oppHadMate =
+      beforeMate !== null && ((moverColor === 'w' && beforeMate < 0) || (moverColor === 'b' && beforeMate > 0));
+
+    const isSacrifice = detectReviewSacrifice(plyStates[ply - 1], plyStates[ply], frame, moverColor);
+    const isBookOpening =
+      (variant === 'standard' || variant === 'laser') &&
+      typeof isLaserBookPosition === 'function' &&
+      isLaserBookPosition(plyStates[ply]);
+
+    const cls = classifyReviewMoveRich({
+      ply,
+      variant,
+      legalCount: legalCounts[ply - 1],
+      beforeWin: moverBeforeWin,
+      afterWin: moverAfterWin,
+      winDrop: moverWinDrop,
+      secondGap,
+      isBestMove: isBest,
+      isCheckmate,
+      isSacrifice,
+      missedMate: moverHadMate && !moverStillHasMate && !isCheckmate,
+      blunderedMate: oppNowHasMate && !oppHadMate,
+      isBookOpening
+    });
+
+    moves[ply] = {
+      ...cls,
+      moverColor,
+      playedSan: rawPlayedSan,
+      winDrop: moverWinDrop,
+      bestSan,
+      bestMove: bm || null,
+      destSq: frame?.lastMove?.to ? { r: frame.lastMove.to.r, c: frame.lastMove.to.c } : null,
+      evalBefore: evals[ply - 1],
+      evalAfter: evals[ply],
+      mateAfter: mateIns[ply]
+    };
 
     const moveAcc = Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * moverWinDrop) - 3.1669));
     if (moverColor === 'w') {
@@ -1259,14 +1859,21 @@ function setAnalysisModeEnabled(enabled) {
       return;
     }
   }
+  if (!next && analysisState.branchOrigin) {
+    exitAnalysisVariation();
+  }
   analysisState.enabled = next;
   analysisState.lastAnalyzedKey = '';
+  analysisState.expectedContinuation = null;
+  analysisState.minEvalUpdateDepth = 0;
   if (!next) {
     analysisState.reqId += 1;
     analysisState.analyzing = false;
     analysisState.bestArrow = null;
     analysisState.secondArrow = null;
     analysisState.lines = [];
+    analysisState.diceAwaitingRoll = false;
+    analysisState.teleportRecommendations = [];
     analysisState.review.running = false;
     stopAnalysisWorkers();
   } else {
@@ -1320,6 +1927,7 @@ function loadImportedPgnOrFen(rawText, variantChoice = 'auto') {
   }
   if (typeof stopBotMatch === 'function') stopBotMatch();
 
+  analysisState.branchOrigin = null;
   net.mode = 'local';
   net.role = null;
   opponentDisconnected = false;
@@ -1374,7 +1982,6 @@ function renderEvalBar() {
               : 50
       : Math.max(4, Math.min(96, cpToWhiteWinPct(analysisState.evalCp)));
 
-  // White fill grows from bottom normally, or from top when board is flipped!
   if (dom.evalBarWhite) {
     dom.evalBarWhite.style.setProperty('--eval-pct', `${pct.toFixed(1)}%`);
     dom.evalBarWhite.style.height = `${pct.toFixed(1)}%`;
@@ -1393,6 +2000,36 @@ function renderEvalBar() {
     dom.evalBarScoreBottom.textContent = showOnBottom ? txt : '';
     dom.evalBarScoreTop.textContent = !showOnBottom ? txt : '';
   }
+}
+
+// Render Chess.com-style circular Move Review badge directly on the moved piece's destination square (all non-Laser variants!)
+function renderReviewBoardBadge() {
+  if (!dom.reviewBadgeLayer) return;
+  dom.reviewBadgeLayer.replaceChildren();
+  if (
+    !analysisState.enabled ||
+    !analysisState.review.done ||
+    analysisState.branchOrigin ||
+    viewPly <= 0 ||
+    getVariantDef(gameState).laserChess
+  ) {
+    return;
+  }
+  const rev = analysisState.review.moves[viewPly];
+  if (!rev || !rev.destSq) return;
+
+  const visCol = boardFlipped ? 7 - rev.destSq.c : rev.destSq.c;
+  const visRow = boardFlipped ? 7 - rev.destSq.r : rev.destSq.r;
+  const badge = document.createElement('div');
+  badge.className = `review-board-badge tag-${rev.tag}`;
+  badge.style.left = `${(visCol + 1) * 12.5}%`;
+  badge.style.top = `${visRow * 12.5}%`;
+  badge.style.backgroundColor = rev.bg || '#81b64c';
+  badge.style.borderColor = rev.ring || '#5f8b34';
+  badge.style.color = rev.color || '#ffffff';
+  badge.textContent = rev.symbol;
+  badge.title = rev.bestSan ? `${rev.label} (Best: ${rev.bestSan})` : rev.label;
+  dom.reviewBadgeLayer.appendChild(badge);
 }
 
 function renderReviewGraphSvg() {
@@ -1438,8 +2075,96 @@ function renderReviewGraphSvg() {
   dom.analysisGraph.replaceChildren(svg);
 }
 
+function renderAnalysisReviewCard() {
+  if (!dom.analysisReviewCard) return;
+  if (!analysisState.review.done || analysisState.branchOrigin || viewPly <= 0) {
+    dom.analysisReviewCard.classList.add('hidden');
+    return;
+  }
+  const rev = analysisState.review.moves[viewPly];
+  if (!rev) {
+    dom.analysisReviewCard.classList.add('hidden');
+    return;
+  }
+
+  dom.analysisReviewCard.classList.remove('hidden');
+  const moveNum = Math.floor((viewPly - 1) / 2) + 1;
+  const movePrefix = rev.moverColor === 'b' ? `${moveNum}... ` : `${moveNum}. `;
+
+  const left = document.createElement('div');
+  left.className = 'review-card-left';
+
+  const pill = document.createElement('span');
+  pill.className = `review-card-pill tag-${rev.tag}`;
+  pill.style.backgroundColor = rev.bg || '#81b64c';
+  pill.style.color = rev.color || '#ffffff';
+  pill.textContent = rev.symbol;
+
+  const textWrap = document.createElement('div');
+  textWrap.className = 'review-card-text';
+
+  const title = document.createElement('div');
+  title.className = 'review-card-title';
+  title.textContent = `${movePrefix}${rev.playedSan} — ${rev.label}`;
+
+  const sub = document.createElement('div');
+  sub.className = 'review-card-sub';
+  const showAlt =
+    rev.bestSan &&
+    rev.tag !== 'best' &&
+    rev.tag !== 'brilliant' &&
+    rev.tag !== 'great' &&
+    rev.tag !== 'book' &&
+    rev.tag !== 'forced';
+  sub.textContent = showAlt
+    ? `Best move was ${rev.bestSan}`
+    : `Eval: ${formatEvalText(rev.evalAfter, rev.mateAfter)}`;
+
+  textWrap.append(title, sub);
+  left.append(pill, textWrap);
+
+  dom.analysisReviewCard.replaceChildren(left);
+
+  if (showAlt && rev.bestMove) {
+    const tryBtn = document.createElement('button');
+    tryBtn.type = 'button';
+    tryBtn.className = 'btn btn-secondary btn-xs review-try-best-btn';
+    tryBtn.textContent = `Try ${rev.bestSan}`;
+    tryBtn.addEventListener('click', () => {
+      const targetPly = Math.max(0, viewPly - 1);
+      enterAnalysisVariationAtPly(targetPly);
+      const bm = rev.bestMove;
+      const resolved = bm.isDrop
+        ? getLegalDropMoves(gameState, bm.dropType, gameState.turn).find(
+            (m) => m.to.r === bm.to.r && m.to.c === bm.to.c
+          )
+        : bm.from && bm.to
+          ? getLegalMovesForSquare(gameState, bm.from.r, bm.from.c).find(
+              (m) =>
+                m.to.r === bm.to.r &&
+                m.to.c === bm.to.c &&
+                (!bm.promotion || m.promotion === bm.promotion) &&
+                Boolean(m.isTeleport) === Boolean(bm.isTeleport) &&
+                Boolean(m.isRewind) === Boolean(bm.isRewind)
+            )
+          : null;
+      if (resolved) {
+        const next = applyMove(gameState, resolved);
+        if (next) {
+          gameState = next;
+          viewPly = gameState.moveHistory.length;
+          playSound('moveSelf');
+          renderAll();
+        }
+      }
+    });
+    dom.analysisReviewCard.appendChild(tryBtn);
+  }
+}
+
 function renderAnalysisUI() {
   renderEvalBar();
+  renderReviewBoardBadge();
 
   const showPanel = isAnalysisUIVisibleMode();
   if (dom.sidebar) {
@@ -1479,43 +2204,137 @@ function renderAnalysisUI() {
     dom.analysisScorePill.classList.toggle('is-black-adv', isBlackPill);
   }
 
-  // Render Top 3 PV Lines
+  // Interactive Line Explorer Banner
+  if (dom.analysisBranchBar) {
+    const inBranch = Boolean(analysisState.branchOrigin);
+    dom.analysisBranchBar.classList.toggle('hidden', !inBranch);
+    if (inBranch && dom.analysisBranchLabel) {
+      const startMove = Math.floor(analysisState.branchOrigin.branchStartPly / 2) + 1;
+      dom.analysisBranchLabel.textContent = `Exploring line from move ${startMove}`;
+    }
+  }
+
+  // Per-Move Review Coach Card
+  renderAnalysisReviewCard();
+
+  // Render Top 3 Interactive PV Lines (or Teleport Top-10 Exit Squares / Dice Roll prompt!)
   if (dom.analysisLines) {
-    if (analysisState.lines.length === 0) {
+    if (analysisState.teleportRecommendations.length > 0 && gameState.status === 'teleport_pick') {
+      const wrap = document.createElement('div');
+      wrap.className = 'analysis-tp-wrap';
+
+      const head = document.createElement('div');
+      head.className = 'analysis-tp-head';
+      const title = document.createElement('span');
+      const who = analysisState.teleportPickColor === 'b' ? 'Black' : 'White';
+      title.textContent = `Top 10 Exit Squares (${who})`;
+
+      const pickTopBtn = document.createElement('button');
+      pickTopBtn.type = 'button';
+      pickTopBtn.className = 'btn btn-secondary btn-xs';
+      pickTopBtn.textContent = 'Pick Random Top-10';
+      pickTopBtn.addEventListener('click', () => {
+        const sq = pickBotTeleportExitSq(gameState, analysisState.teleportPickColor || 'w');
+        teleportPickSq = { r: sq.r, c: sq.c };
+        if (dom.teleportConfirmBtn) dom.teleportConfirmBtn.disabled = false;
+        renderAll();
+      });
+
+      head.append(title, pickTopBtn);
+      wrap.appendChild(head);
+
+      const grid = document.createElement('div');
+      grid.className = 'analysis-tp-grid';
+      for (let i = 0; i < Math.min(10, analysisState.teleportRecommendations.length); i++) {
+        const rec = analysisState.teleportRecommendations[i];
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'analysis-tp-chip' + (i < 3 ? ' is-top3' : '');
+        if (teleportPickSq && teleportPickSq.r === rec.sq.r && teleportPickSq.c === rec.sq.c) {
+          chip.classList.add('is-selected');
+        }
+        chip.title = `Select ${rec.alg} (${rec.tag})`;
+
+        const sqLabel = document.createElement('strong');
+        sqLabel.textContent = `#${i + 1} ${rec.alg}`;
+        const tagLabel = document.createElement('span');
+        tagLabel.textContent = rec.tag;
+        chip.append(sqLabel, tagLabel);
+
+        chip.addEventListener('click', () => {
+          teleportPickSq = { r: rec.sq.r, c: rec.sq.c };
+          if (dom.teleportConfirmBtn) dom.teleportConfirmBtn.disabled = false;
+          renderAll();
+        });
+        grid.appendChild(chip);
+      }
+      wrap.appendChild(grid);
+      dom.analysisLines.replaceChildren(wrap);
+    } else if (analysisState.diceAwaitingRoll) {
+      const box = document.createElement('div');
+      box.className = 'analysis-dice-prompt';
+      const txt = document.createElement('span');
+      txt.textContent = 'Roll the dice to see top moves for this turn.';
+      box.appendChild(txt);
+      if (net.mode === 'local' && typeof executeDiceRollRequest === 'function') {
+        const rollBtn = document.createElement('button');
+        rollBtn.type = 'button';
+        rollBtn.className = 'btn btn-primary btn-xs';
+        rollBtn.textContent = 'Roll Dice';
+        rollBtn.addEventListener('click', () => executeDiceRollRequest());
+        box.appendChild(rollBtn);
+      }
+      dom.analysisLines.replaceChildren(box);
+    } else if (analysisState.lines.length === 0) {
       const emptyEl = document.createElement('div');
       emptyEl.className = 'analysis-line-empty';
-      emptyEl.textContent = analysisState.analyzing ? 'Calculating best lines...' : 'Position resolved.';
+      if (gameState.variant === 'dice' && gameState.dice?.noLegalMoves && isViewingLive()) {
+        const vals = gameState.dice.values || [1, 1];
+        emptyEl.textContent = `No legal moves for roll ${vals[0]}-${vals[1]} — Pass Turn.`;
+      } else {
+        emptyEl.textContent = analysisState.analyzing ? 'Calculating best lines...' : 'Position resolved.';
+      }
       dom.analysisLines.replaceChildren(emptyEl);
     } else {
       dom.analysisLines.replaceChildren();
+      const canExploreLine = !(net.mode === 'online' && gameState.status === 'playing') && !(net.mode === 'bot' && gameState.status === 'playing');
+
       for (let i = 0; i < Math.min(3, analysisState.lines.length); i++) {
         const ln = analysisState.lines[i];
-        const row = document.createElement('button');
-        row.type = 'button';
+        const row = document.createElement('div');
         row.className = 'analysis-line-row';
-        row.title = 'Play this engine move on board';
 
-        const sc = document.createElement('span');
+        const sc = document.createElement('button');
+        sc.type = 'button';
         sc.className = 'analysis-line-score';
         if (ln.evalCp < -15) sc.classList.add('is-neg');
         sc.textContent = formatEvalText(ln.evalCp, ln.mateIn);
-
-        const pv = document.createElement('span');
-        pv.className = 'analysis-line-pv';
-        pv.textContent = ln.pvText || ln.uci || '—';
-
-        row.appendChild(sc);
-        row.appendChild(pv);
-        row.addEventListener('click', () => {
-          if (ln.move && net.mode === 'local' && isViewingLive() && gameState.status === 'playing') {
-            if (ln.move.isDrop) {
-              submitPlayerDrop(ln.move.dropType, ln.move.to, false);
-            } else if (ln.move.from && ln.move.to) {
-              const preferTp = typeof ln.move.isTeleport === 'boolean' ? ln.move.isTeleport : null;
-              submitPlayerMove(ln.move.from, ln.move.to, ln.move.promotion || null, false, false, preferTp);
-            }
-          }
+        sc.title = 'Play first move of this line';
+        sc.addEventListener('click', () => {
+          if (canExploreLine) playAnalysisPvPrefix(ln, 0);
         });
+
+        const pvWrap = document.createElement('div');
+        pvWrap.className = 'analysis-line-pv-chips';
+
+        const sans = Array.isArray(ln.pvSans) && ln.pvSans.length > 0
+          ? ln.pvSans
+          : String(ln.pvText || ln.uci || '').split(/\s+/).filter(Boolean);
+
+        const maxChips = Math.min(6, sans.length);
+        for (let k = 0; k < maxChips; k++) {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'analysis-pv-chip' + (k === 0 ? ' is-first' : '');
+          chip.textContent = sans[k];
+          chip.title = k === 0 ? `Play ${sans[k]}` : `Explore line through ${sans[k]}`;
+          chip.addEventListener('click', () => {
+            if (canExploreLine) playAnalysisPvPrefix(ln, k);
+          });
+          pvWrap.appendChild(chip);
+        }
+
+        row.append(sc, pvWrap);
         dom.analysisLines.appendChild(row);
       }
     }

@@ -45,7 +45,9 @@ pub fn generate_pseudo_moves(
     let own_occ = board.occ[us];
     let enemy_occ = board.occ[them];
     let all_occ = board.all_occ;
-    let empty = !all_occ;
+    let trap_collapsed = board.variant == VARIANT_TRAPDOOR && board.trap_plies_left == 0;
+    let active_mask = if trap_collapsed { INNER_6X6_BB } else { !0u64 };
+    let empty = (!all_occ) & active_mask;
 
     // Capturable targets: enemy pieces + (in Cannibal) friendly non-King pieces!
     let cannibal = is_self_capture_variant(board.variant);
@@ -55,11 +57,11 @@ pub fn generate_pseudo_moves(
     } else {
         None
     };
-    let cap_targets = if cannibal {
+    let cap_targets = (if cannibal {
         enemy_occ | (own_occ & !board.pieces[us][KING])
     } else {
         enemy_occ
-    };
+    }) & active_mask;
     let quiet_targets = if tactical_only { 0u64 } else { empty };
     let move_targets = cap_targets | quiet_targets;
 
@@ -76,7 +78,7 @@ pub fn generate_pseudo_moves(
     if (dice_mask & (1 << PAWN)) != 0 {
         let pawns = board.pieces[us][PAWN] & !unrev_sq_bit;
         if us == WHITE {
-            let promo_rank = RANK_7;
+            let promo_rank = if trap_collapsed { RANK_6 } else { RANK_7 };
             let non_promo_pawns = pawns & !promo_rank;
             let promo_pawns = pawns & promo_rank;
 
@@ -139,7 +141,7 @@ pub fn generate_pseudo_moves(
             }
 
             // En Passant (only captures enemy pawn on rank 5 -> ep_sq on rank 6)
-            if board.ep_sq < 64 {
+            if board.ep_sq < 64 && (active_mask & (1u64 << (board.ep_sq as usize))) != 0 {
                 let ep = board.ep_sq as usize;
                 if ep >= 8 && (board.pieces[BLACK][PAWN] & (1u64 << (ep - 8))) != 0 {
                     let mut att = pawn_attacks(BLACK, ep) & pawns;
@@ -151,7 +153,7 @@ pub fn generate_pseudo_moves(
                 }
             }
         } else {
-            let promo_rank = RANK_2;
+            let promo_rank = if trap_collapsed { RANK_3 } else { RANK_2 };
             let non_promo_pawns = pawns & !promo_rank;
             let promo_pawns = pawns & promo_rank;
 
@@ -210,7 +212,7 @@ pub fn generate_pseudo_moves(
                 push_promo_moves(list, to + 9, to, true, tactical_only, is_sch);
             }
 
-            if board.ep_sq < 64 {
+            if board.ep_sq < 64 && (active_mask & (1u64 << (board.ep_sq as usize))) != 0 {
                 let ep = board.ep_sq as usize;
                 if ep + 8 < 64 && (board.pieces[WHITE][PAWN] & (1u64 << (ep + 8))) != 0 {
                     let mut att = pawn_attacks(WHITE, ep) & pawns;
@@ -386,7 +388,7 @@ pub fn generate_pseudo_moves(
         }
 
         // Castling
-        if !tactical_only && dice_can_castle {
+        if !tactical_only && dice_can_castle && !trap_collapsed {
             let ignore_check = is_royal_capture_variant(board.variant);
             let corner_ok = |corner_sq: usize| -> bool {
                 if (board.pieces[us][ROOK] & (1u64 << corner_sq)) != 0 {
@@ -698,7 +700,10 @@ pub fn generate_legal_moves(
     for i in 0..pseudo.len {
         let mv = pseudo.moves[i];
         let undo = board.make_move(mv);
-        if !board.in_check(us) {
+        let td_dropped = board.variant == VARIANT_TRAPDOOR
+            && undo.trap_plies_left == 1
+            && board.trap_plies_left == 0;
+        if td_dropped || !board.in_check(us) {
             list.push(mv);
         }
         board.unmake_move(mv, &undo);

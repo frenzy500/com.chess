@@ -139,6 +139,16 @@ const VARIANT_DEFS = {
     fogOfWar: false,
     royalCaptureWins: false,
     rewindChess: true
+  },
+  trapdoor: {
+    name: 'Trapdoor Chess',
+    shortName: 'Trapdoor',
+    description: "MrBeast Beast Games chess! After Black's 12th move, the entire outer ring drops away forever. If your King is still on the edge, you lose instantly — survivors battle on a 6x6 board!",
+    allowSelfCapture: false,
+    allowDrops: false,
+    fogOfWar: false,
+    royalCaptureWins: false,
+    trapdoorChess: true
   }
 };
 
@@ -168,7 +178,7 @@ const PIECE_DEFS = {
       const moves = [];
       const dir = color === 'w' ? -1 : 1;
       const startRow = color === 'w' ? 6 : 1;
-      const promoRow = color === 'w' ? 0 : 7;
+      const promoRow = helpers.getPromoRow ? helpers.getPromoRow(color) : color === 'w' ? 0 : 7;
 
       if (helpers.attacksOnly) {
         for (const dc of [-1, 1]) {
@@ -304,6 +314,7 @@ const PIECE_DEFS = {
     slideDirs: [],
     customMoves(state, r, c, color, helpers) {
       if (helpers.attacksOnly) return [];
+      if (helpers.variant?.trapdoorChess && state.trapdoor?.collapsed) return [];
 
       const moves = [];
       const homeRow = color === 'w' ? 7 : 0;

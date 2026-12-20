@@ -1,0 +1,418 @@
+/* Trapdoor Chess Outer-Ring Hazard Tint, 6x6 Abyss Void, Drop VFX & Countdown HUD */
+
+.trapdoor-vfx-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 8;
+  overflow: hidden;
+}
+
+/* Pre-drop Outer-Ring Hazard Squares (28 perimeter tiles about to collapse!) */
+.square.trapdoor-rim::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 139, 61, 0.13),
+    rgba(255, 139, 61, 0.13) 6px,
+    rgba(255, 139, 61, 0.02) 6px,
+    rgba(255, 139, 61, 0.02) 12px
+  );
+  box-shadow: inset 0 0 0 1px rgba(255, 139, 61, 0.24);
+}
+
+.square.trapdoor-rim-urgent::before {
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(239, 68, 68, 0.28),
+    rgba(239, 68, 68, 0.28) 6px,
+    rgba(255, 139, 61, 0.08) 6px,
+    rgba(255, 139, 61, 0.08) 12px
+  );
+  box-shadow: inset 0 0 0 1.5px rgba(248, 113, 113, 0.52);
+  animation: trapdoorRimPulse 1.1s ease-in-out infinite;
+}
+
+@keyframes trapdoorRimPulse {
+  0%, 100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Post-drop Abyss Void Tiles (outer 28 squares dropped away permanently!) */
+.square.trapdoor-abyss {
+  background: #141312 !important;
+  box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.92), inset 0 0 0 1px rgba(42, 38, 34, 0.55);
+  pointer-events: none;
+  cursor: default;
+}
+
+.square.trapdoor-abyss::before {
+  content: '';
+  position: absolute;
+  inset: 18%;
+  border: 1px dashed rgba(90, 82, 74, 0.22);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.square.trapdoor-abyss .coord {
+  opacity: 0.34;
+  color: #8c867c !important;
+}
+
+/* Pre-drop Safe Zone 6x6 Outline */
+.trapdoor-safe-zone-outline {
+  position: absolute;
+  top: 12.5%;
+  left: 12.5%;
+  width: 75%;
+  height: 75%;
+  border: 2.5px dashed rgba(255, 165, 76, 0.78);
+  box-shadow: 0 0 0 1px rgba(20, 14, 10, 0.55);
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.trapdoor-safe-zone-outline.is-urgent {
+  border-color: rgba(248, 113, 113, 0.96);
+  border-width: 3px;
+  box-shadow: 0 0 14px rgba(239, 68, 68, 0.45), inset 0 0 10px rgba(239, 68, 68, 0.22);
+}
+
+/* Post-drop Glowing 6x6 Inner Arena Frame */
+.trapdoor-inner-arena-frame {
+  position: absolute;
+  top: 12.5%;
+  left: 12.5%;
+  width: 75%;
+  height: 75%;
+  border: 3px solid #ff8b3d;
+  box-shadow:
+    0 0 0 2px rgba(15, 13, 11, 0.9),
+    0 0 22px rgba(255, 139, 61, 0.45),
+    inset 0 0 0 1px rgba(255, 224, 185, 0.28);
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+/* Move-12 Collapse Shockwave & Falling Pieces Animation */
+.trapdoor-drop-shockwave {
+  position: absolute;
+  top: 12.5%;
+  left: 12.5%;
+  width: 75%;
+  height: 75%;
+  border: 5px solid #ffb26b;
+  box-shadow: 0 0 32px rgba(255, 122, 46, 0.92), inset 0 0 24px rgba(255, 122, 46, 0.5);
+  box-sizing: border-box;
+  animation: trapdoorShockwave 680ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes trapdoorShockwave {
+  0% {
+    transform: scale(1.26);
+    opacity: 0.96;
+  }
+  60% {
+    transform: scale(1.01);
+    opacity: 0.86;
+  }
+  100% {
+    transform: scale(0.98);
+    opacity: 0;
+  }
+}
+
+.trapdoor-falling-piece {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 6;
+  animation: trapdoorPieceFall 720ms cubic-bezier(0.55, 0.06, 0.68, 0.19) forwards;
+}
+
+.trapdoor-falling-piece .piece {
+  width: 88%;
+  height: 88%;
+  filter: drop-shadow(0 4px 10px rgba(255, 92, 42, 0.65));
+}
+
+@keyframes trapdoorPieceFall {
+  0% {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
+  35% {
+    transform: scale(0.84) rotate(14deg) translateY(4px);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(0.12) rotate(52deg) translateY(18px);
+    opacity: 0;
+  }
+}
+
+.trapdoor-autopromo-flare {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  border-radius: 50%;
+  border: 3px solid #f6c95e;
+  background: radial-gradient(circle, rgba(255, 245, 200, 0.85) 0%, rgba(255, 168, 60, 0.4) 55%, transparent 75%);
+  animation: trapdoorShockwave 640ms ease-out forwards;
+}
+
+/* Trapdoor Chess Live HUD (Left Side Tray on Desktop >= 1120px, Compact Strip Below) */
+.trapdoor-hud {
+  background: var(--bg-panel);
+  border: 1px solid var(--var-trapdoor-border);
+  border-radius: 7px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.trapdoor-hud-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.trapdoor-hud-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--var-trapdoor-fg);
+  font-size: 11.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.trapdoor-countdown-badge {
+  font-size: 10.5px;
+  font-weight: 900;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #3d2415;
+  border: 1px solid #965024;
+  color: #ffc38b;
+  white-space: nowrap;
+}
+
+.trapdoor-countdown-badge.is-urgent {
+  background: #4e1717;
+  border-color: #dc2626;
+  color: #fecaca;
+  animation: trapdoorRimPulse 0.9s ease-in-out infinite;
+}
+
+.trapdoor-countdown-badge.is-collapsed {
+  background: #352214;
+  border-color: #ff8b3d;
+  color: #ffd5ad;
+}
+
+.trapdoor-progress-track {
+  width: 100%;
+  height: 5px;
+  background: #1b1a18;
+  border: 1px solid #383530;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.trapdoor-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #e08d3c, #ff8b3d);
+  transition: width 0.25s ease;
+}
+
+.trapdoor-progress-fill.is-urgent {
+  background: linear-gradient(90deg, #ef4444, #f97316);
+}
+
+.trapdoor-progress-fill.is-collapsed {
+  background: linear-gradient(90deg, #ff8b3d, #fbbf24);
+}
+
+.trapdoor-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.trapdoor-side-card {
+  background: var(--bg-panel-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.trapdoor-side-card.is-turn {
+  border-color: var(--var-trapdoor-border);
+  background: #2e2119;
+}
+
+.trapdoor-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.trapdoor-side-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-main);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trapdoor-side-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.trapdoor-side-dot.side-w {
+  background: #f0eee9;
+  border: 1px solid #6b6862;
+}
+
+.trapdoor-side-dot.side-b {
+  background: #2f2d2a;
+  border: 1.5px solid #8c887f;
+}
+
+.trapdoor-king-pill {
+  font-size: 9.5px;
+  font-weight: 900;
+  padding: 1px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+  letter-spacing: 0.02em;
+}
+
+.trapdoor-king-pill.is-safe {
+  background: #1f3622;
+  border: 1px solid #3f7c46;
+  color: #a4e49c;
+}
+
+.trapdoor-king-pill.is-danger {
+  background: #4b1d19;
+  border: 1px solid #c9463c;
+  color: #ffb8b0;
+}
+
+.trapdoor-king-pill.is-fallen {
+  background: #5c1313;
+  border: 1px solid #ef4444;
+  color: #fee2e2;
+}
+
+.trapdoor-side-detail {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+
+.trapdoor-event-banner {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #f6d8be;
+  background: var(--bg-panel-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  padding: 5px 8px;
+}
+
+.trapdoor-event-banner.is-urgent {
+  border-color: #9f2c2c;
+  background: #2c1717;
+  color: #fecaca;
+}
+
+/* Intermediate Desktop / Tablet-Landscape Breakpoint (901px–1119px) */
+@media (min-width: 901px) and (max-width: 1119px) {
+  body.trapdoor-mode {
+    --board-size: min(56vh, calc(100vw - 410px), 520px);
+  }
+
+  body.eval-bar-active.trapdoor-mode {
+    --board-size: min(56vh, calc(100vw - 446px), 510px);
+  }
+}
+
+/* Desktop Left Side-Tray Layout (>= 1120px) */
+@media (min-width: 1120px) {
+  body.trapdoor-mode {
+    --board-size: min(75vh, calc(100vw - 635px), 640px);
+  }
+
+  body.eval-bar-active.trapdoor-mode {
+    --board-size: min(75vh, calc(100vw - 675px), 630px);
+  }
+
+  body.trapdoor-mode .board-column {
+    width: auto;
+    min-width: var(--board-size);
+  }
+
+  body.trapdoor-mode .player-bar,
+  body.trapdoor-mode .secret-pick-bar,
+  body.trapdoor-mode .teleport-pick-bar,
+  body.trapdoor-mode .premove-action-bar {
+    width: var(--board-size);
+    margin-left: auto;
+    margin-right: 0;
+  }
+
+  body.trapdoor-mode .board-stage {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    width: auto;
+  }
+
+  body.trapdoor-mode .trapdoor-hud {
+    order: -1;
+    width: 214px;
+    margin: 0;
+    padding: 10px;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  body.trapdoor-mode .trapdoor-sides {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+}

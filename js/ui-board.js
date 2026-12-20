@@ -69,6 +69,9 @@ function renderBoard() {
   }
   const frame = getDisplayedFrame();
   const viewingLive = isViewingLive();
+  const exploringAnalysis =
+    typeof isAnalysisExploreBoardActive === 'function' && isAnalysisExploreBoardActive();
+  const canInteractBoard = viewingLive || exploringAnalysis;
   const fragment = document.createDocumentFragment();
 
   const fogActive = isFogActiveNow();
@@ -85,10 +88,14 @@ function renderBoard() {
   const displayBoard = showProjectedPremoves ? getProjectedPremoveState().board : frame.board;
 
   const legalMap = new Map();
-  if (viewingLive) {
+  if (canInteractBoard) {
+    const activeLegalState =
+      exploringAnalysis && typeof getInteractiveExploreState === 'function'
+        ? getInteractiveExploreState()
+        : gameState;
     const visibleLegalMoves =
-      selectedSq && getVariantDef(gameState).secretQueen
-        ? getDisplayedLegalMovesForSquare(gameState, selectedSq.r, selectedSq.c)
+      selectedSq && getVariantDef(activeLegalState).secretQueen && !exploringAnalysis
+        ? getDisplayedLegalMovesForSquare(activeLegalState, selectedSq.r, selectedSq.c)
         : selectedLegalMoves;
     for (const m of visibleLegalMoves) {
       const k = `${m.to.r},${m.to.c}`;
@@ -178,12 +185,19 @@ function renderBoard() {
     }
   }
 
+  const isTrapdoorBoard =
+    typeof isTrapdoorChessState === 'function' && isTrapdoorChessState(gameState);
+  const tdMeta = isTrapdoorBoard ? frame?.trapdoor || gameState.trapdoor : null;
+  const tdCollapsed = Boolean(tdMeta && tdMeta.collapsed);
+  const tdUrgent = Boolean(tdMeta && !tdCollapsed && tdMeta.pliesLeft <= 6);
+
   for (let visRow = 0; visRow < BOARD_SIZE; visRow++) {
     for (let visCol = 0; visCol < BOARD_SIZE; visCol++) {
       const r = boardFlipped ? 7 - visRow : visRow;
       const c = boardFlipped ? 7 - visCol : visCol;
       const key = `${r},${c}`;
       const isFogSq = Boolean(fogActive && visibleSet && !visibleSet.has(key));
+      const isRimSq = isTrapdoorBoard && typeof isOuterRingSquare === 'function' && isOuterRingSquare(r, c);
 
       const sqEl = document.createElement('div');
       const isLight = (r + c) % 2 === 0;
@@ -191,13 +205,21 @@ function renderBoard() {
       if (isFogSq) {
         sqEl.classList.add('fog');
       }
+      if (isRimSq) {
+        if (tdCollapsed) {
+          sqEl.classList.add('trapdoor-abyss');
+        } else {
+          sqEl.classList.add('trapdoor-rim');
+          if (tdUrgent) sqEl.classList.add('trapdoor-rim-urgent');
+        }
+      }
       sqEl.dataset.r = String(r);
       sqEl.dataset.c = String(c);
 
       const isSelected =
-        viewingLive &&
+        canInteractBoard &&
         ((selectedSq && selectedSq.r === r && selectedSq.c === c) ||
-          (premoveOriginSq && premoveOriginSq.r === r && premoveOriginSq.c === c));
+          (viewingLive && premoveOriginSq && premoveOriginSq.r === r && premoveOriginSq.c === c));
       const isLastFrom = Boolean(
         !isFogSq &&
           frame.lastMove?.from &&
@@ -286,7 +308,7 @@ function renderBoard() {
       }
 
       if (
-        viewingLive &&
+        canInteractBoard &&
         drag.active &&
         drag.moved &&
         drag.hoverSq &&
@@ -914,6 +936,11 @@ function renderStatusAndControls() {
         : `${loserLabel}'s King was lasered — ${winLabel} wins!`;
     } else if (gameState.status === 'king_captured') {
       statusText = `King captured — ${winLabel} wins!`;
+    } else if (gameState.status === 'trapdoor_king') {
+      const loserLabel = gameState.winner === 'w' ? 'Black' : 'White';
+      statusText = `${loserLabel}'s King fell through the trapdoor — ${winLabel} wins!`;
+    } else if (gameState.status === 'trapdoor_draw') {
+      statusText = 'Both Kings fell through the trapdoor — Draw!';
     } else if (gameState.status === 'no_moves') {
       statusText = `No legal moves — ${winLabel} wins!`;
     } else if (gameState.status === 'timeout') {
@@ -1251,6 +1278,8 @@ function renderMoveHistory() {
         const rev = analysisState.review.moves[ply];
         const tag = document.createElement('span');
         tag.className = `move-review-tag tag-${rev.tag}`;
+        if (rev.bg) tag.style.backgroundColor = rev.bg;
+        if (rev.color) tag.style.color = rev.color;
         tag.textContent = rev.symbol;
         tag.title = rev.bestSan ? `${rev.label} (Best: ${rev.bestSan})` : rev.label;
         el.appendChild(tag);
@@ -1394,6 +1423,7 @@ function renderAll() {
   if (typeof renderLaserHud === 'function') renderLaserHud();
   if (typeof renderTeleportHud === 'function') renderTeleportHud();
   if (typeof renderRewindHud === 'function') renderRewindHud();
+  if (typeof renderTrapdoorHud === 'function') renderTrapdoorHud();
   renderPremoveChessUI();
   renderPlayerBars();
   renderStatusAndControls();
@@ -1439,6 +1469,11 @@ function stepHistoryTo(targetPly) {
       playSound('teleport');
     } else if (frame?.meta?.isRewind) {
       playSound('rewind');
+    } else if (frame?.meta?.trapdoorDropped) {
+      if (typeof markTrapdoorReplayBurst === 'function') {
+        markTrapdoorReplayBurst(clamped);
+      }
+      playSound('trapdoorDrop');
     } else if (frame?.meta?.laserGrade?.lasered) {
       if (typeof coachLaserVisual !== 'undefined') {
         coachLaserVisual.replayFlashPly = clamped;

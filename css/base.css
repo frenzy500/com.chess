@@ -82,6 +82,10 @@
   --var-rewind-border: #7d6229;
   --var-rewind-fg: #f6c95e;
 
+  --var-trapdoor-bg: #3e2214;
+  --var-trapdoor-border: #8d4822;
+  --var-trapdoor-fg: #ff9447;
+
   --board-size: min(75vh, calc(100vw - 410px), 660px);
 }
 

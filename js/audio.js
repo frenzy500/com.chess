@@ -381,18 +381,73 @@ function playSound(kind) {
       playWoodTap(ctx, t + 0.07, 150, 980, 0.15, 0.05);
       break;
     }
+    case 'trapdoorDrop': {
+      // Mechanical trapdoor latch click -> heavy collapsing abyss rumble -> echoing floor slam
+      playWoodTap(ctx, t, 260, 1850, 0.26, 0.04);
+
+      const rumble = ctx.createOscillator();
+      rumble.type = 'sawtooth';
+      rumble.frequency.setValueAtTime(145, t + 0.04);
+      rumble.frequency.exponentialRampToValueAtTime(36, t + 0.56);
+      const rFilter = ctx.createBiquadFilter();
+      rFilter.type = 'lowpass';
+      rFilter.frequency.setValueAtTime(420, t + 0.04);
+      rFilter.frequency.exponentialRampToValueAtTime(110, t + 0.56);
+      const rGain = ctx.createGain();
+      rGain.gain.setValueAtTime(0.001, t + 0.04);
+      rGain.gain.linearRampToValueAtTime(0.28, t + 0.09);
+      rGain.gain.exponentialRampToValueAtTime(0.001, t + 0.58);
+      rumble.connect(rFilter);
+      rFilter.connect(rGain);
+      rGain.connect(ctx.destination);
+      rumble.start(t + 0.04);
+      rumble.stop(t + 0.6);
+
+      // Falling whoosh + metallic latch clank
+      const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * 0.42));
+      const nBuf = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+      const nData = nBuf.getChannelData(0);
+      for (let i = 0; i < sampleCount; i++) {
+        const u = i / sampleCount;
+        nData[i] = (Math.random() * 2 - 1) * Math.sin(u * Math.PI) * 0.85;
+      }
+      const nSrc = ctx.createBufferSource();
+      nSrc.buffer = nBuf;
+      const nFilt = ctx.createBiquadFilter();
+      nFilt.type = 'bandpass';
+      nFilt.frequency.setValueAtTime(980, t + 0.05);
+      nFilt.frequency.exponentialRampToValueAtTime(220, t + 0.46);
+      nFilt.Q.setValueAtTime(1.4, t + 0.05);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.22, t + 0.05);
+      nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.47);
+      nSrc.connect(nFilt);
+      nFilt.connect(nGain);
+      nGain.connect(ctx.destination);
+      nSrc.start(t + 0.05);
+
+      playToneNote(ctx, t + 0.12, 110, 0.18, 0.34, 'sine');
+      break;
+    }
     default:
       break;
   }
 }
 
 function playMoveFeedbackSound(prevState, nextState, isMyMove) {
+  const lastFrame = nextState.historyFrames[nextState.historyFrames.length - 1];
+  const meta = lastFrame?.meta;
+  if (meta?.trapdoorDropped) {
+    playSound('trapdoorDrop');
+    if (nextState.status !== 'playing' && typeof setTimeout === 'function') {
+      setTimeout(() => playSound('gameEnd'), 340);
+    }
+    return;
+  }
   if (nextState.status !== 'playing') {
     playSound('gameEnd');
     return;
   }
-  const lastFrame = nextState.historyFrames[nextState.historyFrames.length - 1];
-  const meta = lastFrame?.meta;
   if (meta?.isPass) {
     playSound('turnPass');
     return;

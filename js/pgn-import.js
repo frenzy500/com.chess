@@ -15,6 +15,7 @@ function normalizeImportedVariantName(raw) {
   if (s.includes('laser')) return 'laser';
   if (s.includes('teleport')) return 'teleport';
   if (s.includes('rewind')) return 'rewind';
+  if (s.includes('trapdoor') || s.includes('trap door') || s.includes('mrbeast')) return 'trapdoor';
   return null;
 }
 

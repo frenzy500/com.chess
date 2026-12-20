@@ -11,6 +11,13 @@ function inBounds(r, c) {
   return r >= 0 && r < BOARD_SIZE && c >= 0 && c < BOARD_SIZE;
 }
 
+function isActiveSquare(state, r, c) {
+  if (typeof isSquareInActiveBoard === 'function') {
+    return isSquareInActiveBoard(state, r, c);
+  }
+  return inBounds(r, c);
+}
+
 function getPieceColor(code) {
   return code ? code[0] : null;
 }
@@ -280,6 +287,7 @@ function makeHistoryFrame(state, meta = null) {
     laser: cloneLaserMeta(state.laser),
     teleporters: state.teleporters ? cloneTeleportersMeta(state.teleporters) : null,
     rewind: state.rewind ? cloneRewindGrid(state.rewind) : null,
+    trapdoor: state.trapdoor && typeof cloneTrapdoorMeta === 'function' ? cloneTrapdoorMeta(state.trapdoor) : null,
     fogVisible,
     fogVis,
     meta: meta ? { ...meta } : null
@@ -376,6 +384,16 @@ function createInitialState(variant = 'standard', options = {}) {
         ? options.rewind
           ? hydrateRewindGrid(options.rewind, startBoard)
           : createInitialRewindGrid(startBoard)
+        : null,
+    trapdoor:
+      cleanVariant === 'trapdoor'
+        ? options.trapdoor && typeof cloneTrapdoorMeta === 'function'
+          ? cloneTrapdoorMeta(options.trapdoor)
+          : typeof createInitialTrapdoorMeta === 'function'
+            ? createInitialTrapdoorMeta(
+                Number.isFinite(options.trapdoorPliesLeft) ? options.trapdoorPliesLeft : TRAPDOOR_DROP_PLY
+              )
+            : null
         : null
   };
   if (cleanVariant === 'dice') {
@@ -454,14 +472,41 @@ function createCustomState(config = {}) {
       : createInitialTeleportersMeta();
   }
 
+  const customFullMove = Math.max(1, Math.floor(Number(config.fullMoveNumber) || 1));
+  const customHalfMove = Math.max(0, Math.floor(Number(config.halfMoveClock) || 0));
+
+  let trapdoor = null;
+  if (cleanVariant === 'trapdoor' && typeof createInitialTrapdoorMeta === 'function') {
+    if (config.trapdoor) {
+      trapdoor = cloneTrapdoorMeta(config.trapdoor);
+    } else {
+      const elapsedPlies = (customFullMove - 1) * 2 + (turn === 'b' ? 1 : 0);
+      const derivedPliesLeft = Math.max(0, TRAPDOOR_DROP_PLY - elapsedPlies);
+      trapdoor = createInitialTrapdoorMeta(
+        Number.isFinite(config.trapdoorPliesLeft) ? config.trapdoorPliesLeft : derivedPliesLeft
+      );
+    }
+    if (trapdoor.collapsed) {
+      for (let r = 0; r < BOARD_SIZE; r++) {
+        for (let c = 0; c < BOARD_SIZE; c++) {
+          if (isOuterRingSquare(r, c)) customBoard[r][c] = null;
+        }
+      }
+      castling.wK = false;
+      castling.wQ = false;
+      castling.bK = false;
+      castling.bQ = false;
+    }
+  }
+
   const state = {
     variant: cleanVariant,
     board: customBoard,
     turn,
     castling,
-    enPassant: null,
-    halfMoveClock: 0,
-    fullMoveNumber: 1,
+    enPassant: config.enPassant && inBounds(config.enPassant.r, config.enPassant.c) ? { r: config.enPassant.r, c: config.enPassant.c } : null,
+    halfMoveClock: customHalfMove,
+    fullMoveNumber: customFullMove,
     status:
       cleanVariant === 'secret' && (!secretQueens?.w?.picked || !secretQueens?.b?.picked)
         ? 'secret_pick'
@@ -497,7 +542,8 @@ function createCustomState(config = {}) {
         ? config.rewind
           ? hydrateRewindGrid(config.rewind, customBoard)
           : createInitialRewindGrid(customBoard)
-        : null
+        : null,
+    trapdoor
   };
 
   if (cleanVariant === 'schrodinger') {
@@ -605,6 +651,7 @@ function cloneState(state) {
       laser: cloneLaserMeta(f.laser),
       teleporters: f.teleporters ? cloneTeleportersMeta(f.teleporters) : null,
       rewind: f.rewind ? cloneRewindGrid(f.rewind) : null,
+      trapdoor: f.trapdoor && typeof cloneTrapdoorMeta === 'function' ? cloneTrapdoorMeta(f.trapdoor) : null,
       fogVisible: Array.isArray(f.fogVisible) ? f.fogVisible.slice() : null,
       fogVis: f.fogVis
         ? {
@@ -640,7 +687,8 @@ function cloneState(state) {
     schrodinger: cloneSchrodingerMeta(state.schrodinger),
     laser: cloneLaserMeta(state.laser),
     teleporters: state.teleporters ? cloneTeleportersMeta(state.teleporters) : null,
-    rewind: state.rewind ? cloneRewindGrid(state.rewind) : null
+    rewind: state.rewind ? cloneRewindGrid(state.rewind) : null,
+    trapdoor: state.trapdoor && typeof cloneTrapdoorMeta === 'function' ? cloneTrapdoorMeta(state.trapdoor) : null
   };
 }
 
@@ -705,6 +753,9 @@ function computePositionKey(state) {
   if (vDef.rewindChess && state.rewind && typeof computeRewindPositionKeyPart === 'function') {
     extra += ` [RW:${computeRewindPositionKeyPart(state)}]`;
   }
+  if (vDef.trapdoorChess && state.trapdoor && typeof computeTrapdoorPositionKeyPart === 'function') {
+    extra += ` [TD:${computeTrapdoorPositionKeyPart(state)}]`;
+  }
 
   return `${state.variant || 'standard'} ${rows} ${state.turn} ${cr} ${ep}${extra}`;
 }
@@ -720,6 +771,7 @@ function canCaptureOccupant(occupant, moverColor, state) {
 }
 
 function generatePseudoMoves(state, r, c, attacksOnly = false) {
+  if (!isActiveSquare(state, r, c)) return [];
   const code = state.board[r][c];
   if (!code) return [];
 
@@ -751,7 +803,7 @@ function generatePseudoMoves(state, r, c, attacksOnly = false) {
     for (const [dr, dc] of qDef.slideDirs) {
       let tr = r + dr;
       let tc = c + dc;
-      while (inBounds(tr, tc)) {
+      while (isActiveSquare(state, tr, tc)) {
         const occupant = state.board[tr][tc];
         if (!occupant) {
           const move = { from: { r, c }, to: { r: tr, c: tc }, captureSq: null, promotion: null };
@@ -801,7 +853,7 @@ function generatePseudoMoves(state, r, c, attacksOnly = false) {
     for (const [dr, dc] of def.leapOffsets) {
       const tr = r + dr;
       const tc = c + dc;
-      if (!inBounds(tr, tc)) continue;
+      if (!isActiveSquare(state, tr, tc)) continue;
       const occupant = state.board[tr][tc];
       if (!occupant) {
         moves.push({ from: { r, c }, to: { r: tr, c: tc }, captureSq: null, promotion: null });
@@ -829,7 +881,7 @@ function generatePseudoMoves(state, r, c, attacksOnly = false) {
       }
       let tr = r + dr;
       let tc = c + dc;
-      while (inBounds(tr, tc)) {
+      while (isActiveSquare(state, tr, tc)) {
         const occupant = state.board[tr][tc];
         if (!occupant) {
           moves.push({ from: { r, c }, to: { r: tr, c: tc }, captureSq: null, promotion: null });
@@ -852,22 +904,24 @@ function generatePseudoMoves(state, r, c, attacksOnly = false) {
     const helpers = {
       attacksOnly,
       variant: vDef,
-      inBounds,
-      pieceAt: (rr, cc) => (inBounds(rr, cc) ? state.board[rr][cc] : null),
-      colorAt: (rr, cc) => (inBounds(rr, cc) ? getPieceColor(state.board[rr][cc]) : null),
-      isEmpty: (rr, cc) => inBounds(rr, cc) && state.board[rr][cc] === null,
+      inBounds: (rr, cc) => isActiveSquare(state, rr, cc),
+      pieceAt: (rr, cc) => (isActiveSquare(state, rr, cc) ? state.board[rr][cc] : null),
+      colorAt: (rr, cc) => (isActiveSquare(state, rr, cc) ? getPieceColor(state.board[rr][cc]) : null),
+      isEmpty: (rr, cc) => isActiveSquare(state, rr, cc) && state.board[rr][cc] === null,
       isEnemy: (rr, cc, col) => {
-        if (!inBounds(rr, cc) || !state.board[rr][cc]) return false;
+        if (!isActiveSquare(state, rr, cc) || !state.board[rr][cc]) return false;
         return getPieceColor(state.board[rr][cc]) !== col;
       },
       canCaptureAt: (rr, cc, col) => {
-        if (!inBounds(rr, cc) || !state.board[rr][cc]) return false;
+        if (!isActiveSquare(state, rr, cc) || !state.board[rr][cc]) return false;
         if (attacksOnly) return getPieceColor(state.board[rr][cc]) !== col;
         return canCaptureOccupant(state.board[rr][cc], col, state);
       },
       canCastleCorner: vDef.schrodinger
         ? (_st, col, hr, rc) => canCornerCastleInSchrodinger(analysisState, col, hr, rc, schAnalysis)
         : null,
+      getPromoRow: (col) =>
+        typeof getTrapdoorPromoRow === 'function' ? getTrapdoorPromoRow(state, col) : col === 'w' ? 0 : 7,
       getPromotionTypes: () => getPromotionTypes(state),
       isInCheck,
       isSquareAttacked
@@ -903,7 +957,7 @@ function getPremoveTargetsForSquare(state, r, c, color) {
   const seen = new Set();
   const targets = [];
   const addTarget = (tr, tc) => {
-    if (!inBounds(tr, tc) || (tr === r && tc === c)) return;
+    if (!isActiveSquare(state, tr, tc) || (tr === r && tc === c)) return;
     const key = `${tr},${tc}`;
     if (!seen.has(key)) {
       seen.add(key);
@@ -936,6 +990,7 @@ function getPremoveTargetsForSquare(state, r, c, color) {
     castling: state.castling,
     enPassant: null,
     secretQueens: state.secretQueens || null,
+    trapdoor: state.trapdoor || null,
     _schrodingerSourceState: state
   };
   for (const m of generatePseudoMoves(soloState, r, c, false)) addTarget(m.to.r, m.to.c);
@@ -1171,7 +1226,8 @@ function createProbeState(state, nextBoard, move) {
     rewind:
       getVariantDef(state).rewindChess && state.rewind && typeof applyMoveToRewindGrid === 'function'
         ? applyMoveToRewindGrid(state.rewind, state.board, move)
-        : null
+        : null,
+    trapdoor: state.trapdoor || null
   };
   if (state.secretQueens) {
     probe.secretQueens = {
@@ -1625,6 +1681,23 @@ function hasInsufficientMaterial(stateOrBoard) {
     return false;
   }
 
+  // In Trapdoor Chess before the Move-12 drop, a rim King can still fall off — don't auto-draw if either King is on the rim!
+  if (
+    isState &&
+    vDef.trapdoorChess &&
+    stateOrBoard.trapdoor &&
+    !stateOrBoard.trapdoor.collapsed &&
+    typeof isOuterRingSquare === 'function'
+  ) {
+    for (let r = 0; r < BOARD_SIZE; r++) {
+      for (let c = 0; c < BOARD_SIZE; c++) {
+        if (!isOuterRingSquare(r, c)) continue;
+        const code = board[r][c];
+        if (code === 'wk' || code === 'bk') return false;
+      }
+    }
+  }
+
   if (isState && vDef.allowDrops) {
     if ((stateOrBoard.pockets?.w?.length || 0) > 0 || (stateOrBoard.pockets?.b?.length || 0) > 0) {
       return false;
@@ -2056,7 +2129,7 @@ function applyMove(state, move, options = {}) {
   const enemyColor = turnColor === 'w' ? 'b' : 'w';
   next.turn = enemyColor;
 
-  if ((vDef.royalCaptureWins || vDef.laserChess) && capturedType && PIECE_DEFS[capturedType]?.isRoyal) {
+  if ((vDef.royalCaptureWins || vDef.laserChess || vDef.trapdoorChess) && capturedType && PIECE_DEFS[capturedType]?.isRoyal) {
     next.inCheck = false;
     next.status = 'king_captured';
     next.winner = turnColor;
@@ -2167,26 +2240,59 @@ function applyMove(state, move, options = {}) {
       }
     }
 
-    const posKey = computePositionKey(next);
-    next.positionCounts[posKey] = (next.positionCounts[posKey] || 0) + 1;
-
-    next.inCheck = isInCheck(next, enemyColor);
-    const opponentMoves = getAllLegalMoves(next, enemyColor);
-
-    if (opponentMoves.length === 0) {
-      if (next.inCheck) {
-        next.status = 'checkmate';
-        next.winner = moverColor;
-      } else {
-        next.status = 'stalemate';
-        next.winner = null;
+    // Trapdoor Chess: countdown & Move-12 outer-ring collapse!
+    let trapdoorResolvedTerminal = false;
+    if (vDef.trapdoorChess && typeof executeTrapdoorDrop === 'function') {
+      if (!next.trapdoor) {
+        next.trapdoor = createInitialTrapdoorMeta(TRAPDOOR_DROP_PLY);
       }
-    } else if (next.positionCounts[posKey] >= 3) {
-      next.status = 'draw_repetition';
-    } else if (next.halfMoveClock >= 100) {
-      next.status = 'draw_50';
-    } else if (hasInsufficientMaterial(next)) {
-      next.status = 'draw_material';
+      next.trapdoor.justCollapsed = false;
+      if (!next.trapdoor.collapsed && next.trapdoor.pliesLeft > 0) {
+        if (next.trapdoor.pliesLeft === 1) {
+          // Rule: If Black's 12th move already delivers checkmate on 8x8, checkmate wins before the drop!
+          const preDropInCheck = isInCheck(next, enemyColor);
+          const preDropMoves = getAllLegalMoves(next, enemyColor);
+          if (preDropInCheck && preDropMoves.length === 0) {
+            next.inCheck = true;
+            next.status = 'checkmate';
+            next.winner = moverColor;
+            next.trapdoor.pliesLeft = 0;
+            trapdoorResolvedTerminal = true;
+          } else {
+            next.trapdoor.pliesLeft = 0;
+            executeTrapdoorDrop(next);
+            if (next.status !== 'playing') {
+              trapdoorResolvedTerminal = true;
+            }
+          }
+        } else {
+          next.trapdoor.pliesLeft -= 1;
+        }
+      }
+    }
+
+    if (!trapdoorResolvedTerminal) {
+      const posKey = computePositionKey(next);
+      next.positionCounts[posKey] = (next.positionCounts[posKey] || 0) + 1;
+
+      next.inCheck = isInCheck(next, enemyColor);
+      const opponentMoves = getAllLegalMoves(next, enemyColor);
+
+      if (opponentMoves.length === 0) {
+        if (next.inCheck) {
+          next.status = 'checkmate';
+          next.winner = moverColor;
+        } else {
+          next.status = 'stalemate';
+          next.winner = null;
+        }
+      } else if (next.positionCounts[posKey] >= 3) {
+        next.status = 'draw_repetition';
+      } else if (next.halfMoveClock >= 100) {
+        next.status = 'draw_50';
+      } else if (hasInsufficientMaterial(next)) {
+        next.status = 'draw_material';
+      }
     }
   }
 
@@ -2213,7 +2319,16 @@ function applyMove(state, move, options = {}) {
           ? { r: teleportSwapLandingSq.r, c: teleportSwapLandingSq.c }
           : null,
       swappedCode: teleportSwappedCode || null,
-      isRewind: Boolean(move.isRewind)
+      isRewind: Boolean(move.isRewind),
+      trapdoorDropped: Boolean(vDef.trapdoorChess && next.trapdoor?.justCollapsed),
+      trapdoorDroppedCount:
+        vDef.trapdoorChess && next.trapdoor?.justCollapsed
+          ? next.trapdoor.droppedPieces?.length || 0
+          : 0,
+      trapdoorAutoPromotedCount:
+        vDef.trapdoorChess && next.trapdoor?.justCollapsed
+          ? next.trapdoor.autoPromoted?.length || 0
+          : 0
     })
   );
 

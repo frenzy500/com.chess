@@ -265,42 +265,211 @@ function generateTeleportLegalMovesForSquare(state, r, c, normalLegalMoves = nul
   return [candidate];
 }
 
-// Smart Exit Square picker for Bot matches: picks strong tactical/outpost squares
-// with gentle variety so every Teleport Chess game against a bot feels fresh and dangerous!
-function pickBotTeleportExitSq(state, botColor) {
-  const isWhite = botColor === 'w';
-  // High-impact tactical squares: enemy outpost ranks (ranks 5-7 for White, ranks 2-4 for Black),
-  // central control squares, and back-rank invasion squares!
-  const strongSquares = isWhite
-    ? [
-        { r: 1, c: 5 }, // f7
-        { r: 1, c: 2 }, // c7
-        { r: 2, c: 5 }, // f6
-        { r: 2, c: 3 }, // d6
-        { r: 2, c: 4 }, // e6
-        { r: 2, c: 6 }, // g6
-        { r: 3, c: 3 }, // d5
-        { r: 3, c: 4 }, // e5
-        { r: 3, c: 7 }, // h5
-        { r: 0, c: 3 }, // d8
-        { r: 0, c: 7 }  // h8
-      ]
-    : [
-        { r: 6, c: 5 }, // f2
-        { r: 6, c: 2 }, // c2
-        { r: 5, c: 5 }, // f3
-        { r: 5, c: 3 }, // d3
-        { r: 5, c: 4 }, // e3
-        { r: 5, c: 6 }, // g3
-        { r: 4, c: 3 }, // d4
-        { r: 4, c: 4 }, // e4
-        { r: 4, c: 7 }, // h4
-        { r: 7, c: 3 }, // d1
-        { r: 7, c: 7 }  // h1
-      ];
+// Dynamic 64-square Teleport Exit Square evaluator:
+// Scores every square on the board for tactical First-Teleport threats, enemy King pressure,
+// Knight-fork geometry, safe outposts, back-rank infiltration & blocking dynamics.
+function evaluateAllTeleportExitSquares(state, color) {
+  const board = state?.board;
+  if (!Array.isArray(board)) return [];
+  const enemy = color === 'w' ? 'b' : 'w';
+  const isWhite = color === 'w';
 
-  // Prefer squares not currently blocked by own pawn (though even enemy squares become open later!)
-  const good = strongSquares.filter((sq) => state.board[sq.r]?.[sq.c] !== botColor + 'p');
-  const pool = good.length > 0 ? good : strongSquares;
-  return pool[Math.floor(Math.random() * pool.length)];
+  let enemyKing = null;
+  let ownKing = null;
+
+  for (let r = 0; r < BOARD_SIZE; r++) {
+    for (let c = 0; c < BOARD_SIZE; c++) {
+      const code = board[r]?.[c];
+      if (!code) continue;
+      const col = getPieceColor(code);
+      const pt = getPieceType(code);
+      if (col === enemy && pt === 'k') enemyKing = { r, c };
+      else if (col === color && pt === 'k') ownKing = { r, c };
+    }
+  }
+
+  const isEnemyPawnAttacking = (tr, tc) => {
+    const srcR = enemy === 'w' ? tr + 1 : tr - 1;
+    if (!inBounds(srcR, tc)) return false;
+    return (
+      (tc > 0 && board[srcR][tc - 1] === enemy + 'p') ||
+      (tc < 7 && board[srcR][tc + 1] === enemy + 'p')
+    );
+  };
+
+  const isOwnPawnDefending = (tr, tc) => {
+    const srcR = color === 'w' ? tr + 1 : tr - 1;
+    if (!inBounds(srcR, tc)) return false;
+    return (
+      (tc > 0 && board[srcR][tc - 1] === color + 'p') ||
+      (tc < 7 && board[srcR][tc + 1] === color + 'p')
+    );
+  };
+
+  const results = [];
+  const knightOffsets = [
+    [-2, -1], [-2, 1], [-1, -2], [-1, 2],
+    [1, -2], [1, 2], [2, -1], [2, 1]
+  ];
+
+  for (let r = 0; r < BOARD_SIZE; r++) {
+    for (let c = 0; c < BOARD_SIZE; c++) {
+      const occ = board[r]?.[c] || null;
+      const occCol = occ ? getPieceColor(occ) : null;
+      const occType = occ ? getPieceType(occ) : null;
+
+      // Advancement from owner's side (0 = own back rank, 7 = enemy back rank)
+      const adv = isWhite ? 7 - r : r;
+      const centerFileDist = Math.abs(c - 3.5);
+      let score = 0;
+      let tag = 'Central Warp';
+
+      // 1. Strategic Rank Value (ranks 5 & 6 for White / ranks 4 & 3 for Black are prime warp outposts)
+      const rankScores = [-42, -26, 8, 34, 62, 74, 68, 48];
+      score += rankScores[adv] || 0;
+
+      // 2. File Geometry (central + f/c attacking files shine; rim files weaker unless kingside attack)
+      if (c === 3 || c === 4) score += 26;
+      else if (c === 2 || c === 5) score += 24;
+      else if (c === 1 || c === 6) score += 12;
+      else score -= 12;
+
+      // 3. Enemy King Proximity, Knight-Fork & Check-Line Alignment
+      let kingPressure = 0;
+      if (enemyKing) {
+        const dr = Math.abs(r - enemyKing.r);
+        const dc = Math.abs(c - enemyKing.c);
+        const cheb = Math.max(dr, dc);
+        const isKnightJumpToK = (dr === 2 && dc === 1) || (dr === 1 && dc === 2);
+        const isDirectCheckLine = dr === 0 || dc === 0 || dr === dc;
+
+        if (cheb === 1) {
+          kingPressure += 48;
+          tag = 'King Assault';
+        } else if (isKnightJumpToK) {
+          kingPressure += 44;
+          tag = 'Knight Fork';
+        } else if (cheb === 2) {
+          kingPressure += 30;
+          tag = 'King Pressure';
+        } else if (cheb === 3) {
+          kingPressure += 14;
+        }
+        if (isDirectCheckLine && cheb >= 2 && cheb <= 4) {
+          kingPressure += 14;
+        }
+      }
+      score += kingPressure;
+
+      // 4. Knight-Fork Potential against Enemy King / Queen / Rooks
+      let forkHits = 0;
+      for (const [kdr, kdc] of knightOffsets) {
+        const nr = r + kdr;
+        const nc = c + kdc;
+        if (!inBounds(nr, nc)) continue;
+        const t = board[nr][nc];
+        if (!t || getPieceColor(t) !== enemy) continue;
+        const tType = getPieceType(t);
+        if (tType === 'k') forkHits += 2;
+        else if (tType === 'q') forkHits += 2;
+        else if (tType === 'r') forkHits += 1;
+      }
+      if (forkHits >= 2) {
+        score += Math.min(34, forkHits * 11);
+        if (tag === 'Central Warp') tag = 'Fork Threat';
+      }
+
+      // 5. Pawn Safety & Outpost Quality
+      const enemyPawnAtt = isEnemyPawnAttacking(r, c);
+      const ownPawnDef = isOwnPawnDefending(r, c);
+      if (!occ) {
+        score += 24; // Immediately usable on Move 1!
+        if (!enemyPawnAtt) {
+          score += 22; // Safe landing square!
+          if (adv >= 4 && centerFileDist <= 2) {
+            tag = kingPressure >= 30 ? tag : 'Safe Outpost';
+          }
+        } else {
+          score -= 8; // Controlled by enemy pawn now, still lethal tactical ambush once pawn advances
+          if (adv === 5) tag = kingPressure >= 30 ? tag : 'Deep Ambush';
+        }
+        if (ownPawnDef) score += 16;
+      } else if (occCol === enemy) {
+        if (occType === 'k') {
+          score -= 85;
+        } else if (occType === 'p') {
+          const likelyToMove = c >= 2 && c <= 5;
+          score -= likelyToMove ? 18 : 34;
+          if (adv === 6 && likelyToMove) tag = '7th-Rank Trap';
+        } else if (occType === 'n' || occType === 'b') {
+          score -= 30;
+          if (adv === 7) tag = 'Back-Rank Trap';
+        } else {
+          score -= 42;
+          if (adv === 7) tag = 'Back-Rank Trap';
+        }
+      } else {
+        if (occType === 'p') {
+          score -= 52;
+        } else if (occType === 'k') {
+          score -= 65;
+        } else {
+          score -= 34;
+          if (ownKing && Math.max(Math.abs(r - ownKing.r), Math.abs(c - ownKing.c)) <= 2) {
+            tag = 'Escape Swap';
+          }
+        }
+      }
+
+      // 6. Subtle Kingside / Castling-Zone Bonus
+      if (c >= 5 && adv >= 4 && adv <= 6) {
+        score += 10;
+      }
+
+      results.push({
+        sq: { r, c },
+        alg: coordToAlgebraic(r, c),
+        score: Math.round(score),
+        tag
+      });
+    }
+  }
+
+  results.sort((a, b) => b.score - a.score || a.alg.localeCompare(b.alg));
+  return results;
+}
+
+const lastBotTeleportPickByColor = { w: '', b: '' };
+
+// Smart Exit Square picker for Bot matches: dynamically ranks all 64 squares and varies
+// smoothly across the top 10 highest-scoring squares (avoiding repeating the exact last pick!).
+function pickBotTeleportExitSq(state, botColor, rng = Math.random) {
+  const ranked = evaluateAllTeleportExitSquares(state, botColor);
+  if (ranked.length === 0) {
+    return botColor === 'w' ? { r: 2, c: 5 } : { r: 5, c: 5 };
+  }
+
+  const top10 = ranked.slice(0, Math.min(10, ranked.length));
+  const lastKey = lastBotTeleportPickByColor[botColor] || '';
+  const pool = top10.length > 1 ? top10.filter((item) => item.alg !== lastKey) : top10;
+  const candidates = pool.length > 0 ? pool : top10;
+
+  const bestScore = candidates[0].score;
+  const temperature = 28;
+  const weights = candidates.map((item) => Math.exp((item.score - bestScore) / temperature));
+  let totalW = 0;
+  for (const w of weights) totalW += w;
+
+  let roll = rng() * totalW;
+  let chosen = candidates[0];
+  for (let i = 0; i < candidates.length; i++) {
+    roll -= weights[i];
+    if (roll <= 0) {
+      chosen = candidates[i];
+      break;
+    }
+  }
+
+  lastBotTeleportPickByColor[botColor] = chosen.alg;
+  return { r: chosen.sq.r, c: chosen.sq.c };
 }

@@ -31,6 +31,11 @@ pub struct Undo {
     pub sch: [SchrodingerSide; 2],
     pub collapsed: [(u8, u8, u8, u8); 16], // (color, sq, old_pt, new_pt)
     pub collapsed_len: u8,
+    pub trap_plies_left: u8,
+    pub trap_dropped: [(u8, u8, u8); 28], // (color, pt, sq)
+    pub trap_dropped_len: u8,
+    pub trap_auto_promo: [(u8, u8); 12], // (color, sq)
+    pub trap_auto_promo_len: u8,
 }
 
 #[derive(Clone)]
@@ -52,6 +57,7 @@ pub struct Board {
     pub secret_sq: [u8; 2],
     pub secret_rev: [bool; 2],
     pub sch: [SchrodingerSide; 2],
+    pub trap_plies_left: u8,
     pub history_hashes: Vec<u64>,
 }
 
@@ -75,6 +81,7 @@ impl Board {
             secret_sq: [NO_SQ; 2],
             secret_rev: [true; 2],
             sch: [SchrodingerSide::default(); 2],
+            trap_plies_left: if variant == VARIANT_TRAPDOOR { TRAPDOOR_DROP_PLY } else { 0 },
             history_hashes: Vec::with_capacity(256),
         }
     }
@@ -150,8 +157,16 @@ impl Board {
                 b.halfmove = hm;
             }
         }
+        let mut saw_td_trailer = false;
         if let Some(tr) = sch_trailer {
             for seg in tr.split('|') {
+                if let Some(td_str) = seg.strip_prefix("td:") {
+                    if let Ok(p) = td_str.trim().parse::<u8>() {
+                        b.trap_plies_left = p.min(TRAPDOOR_DROP_PLY);
+                        saw_td_trailer = true;
+                    }
+                    continue;
+                }
                 let (col, rest) = if let Some(r_str) = seg.strip_prefix("w:") {
                     (WHITE, r_str)
                 } else if let Some(r_str) = seg.strip_prefix("b:") {
@@ -177,6 +192,20 @@ impl Board {
                         cap_qbd: nums[9],
                         cap_qm: nums[10],
                     };
+                }
+            }
+        }
+        if variant == VARIANT_TRAPDOOR {
+            if !saw_td_trailer && parts.len() > 5 {
+                if let Ok(fm) = parts[5].parse::<u32>() {
+                    let elapsed = fm.saturating_sub(1) * 2 + if b.side == BLACK { 1 } else { 0 };
+                    b.trap_plies_left = (TRAPDOOR_DROP_PLY as u32).saturating_sub(elapsed) as u8;
+                }
+            }
+            if b.trap_plies_left == 0 {
+                b.castling = 0;
+                if b.ep_sq < 64 && (OUTER_RING_BB & (1u64 << (b.ep_sq as usize))) != 0 {
+                    b.ep_sq = NO_SQ;
                 }
             }
         }
@@ -285,6 +314,9 @@ impl Board {
         if self.variant == VARIANT_SCHRODINGER {
             h ^= hash_schrodinger_side(WHITE, &self.sch[WHITE]);
             h ^= hash_schrodinger_side(BLACK, &self.sch[BLACK]);
+        }
+        if self.variant == VARIANT_TRAPDOOR {
+            h ^= ZOBRIST.trap_plies[(self.trap_plies_left as usize).min(24)];
         }
         self.hash = h;
         self.pawn_hash = ph;
@@ -434,6 +466,11 @@ impl Board {
         let from_bit = 1u64 << from;
         let to_bit = 1u64 << to;
 
+        let trap_collapsed = self.variant == VARIANT_TRAPDOOR && self.trap_plies_left == 0;
+        if trap_collapsed && ((INNER_6X6_BB & from_bit) == 0 || (INNER_6X6_BB & to_bit) == 0) {
+            return false;
+        }
+
         // Only fast-path own-piece moves (Dice wild enemy-piece root moves go through full movegen)
         if (self.occ[us] & from_bit) == 0 {
             return false;
@@ -452,7 +489,7 @@ impl Board {
         let target_occ = (self.all_occ & to_bit) != 0;
 
         if flag == FLAG_CASTLE_K || flag == FLAG_CASTLE_Q {
-            if pt != KING {
+            if pt != KING || trap_collapsed {
                 return false;
             }
             let ignore_check = is_royal_capture_variant(self.variant);
@@ -526,7 +563,13 @@ impl Board {
         }
 
         if pt == PAWN {
-            let promo_rank = if us == WHITE { 7 } else { 0 };
+            let promo_rank = if trap_collapsed {
+                if us == WHITE { 6 } else { 1 }
+            } else if us == WHITE {
+                7
+            } else {
+                0
+            };
             let to_rank = to >> 3;
             if mv.is_promo() != (to_rank == promo_rank) {
                 return false;
@@ -626,6 +669,30 @@ impl Board {
         }
     }
 
+    // Fast check whether `self.side` has any legal 8x8 move (used ONLY when Move 12 gives check!)
+    fn has_any_legal_move_pre_drop(&mut self) -> bool {
+        let mut list = MoveList::new();
+        // Temporarily keep trap_plies_left >= 2 so make_move won't recurse into drop
+        let saved_td = self.trap_plies_left;
+        self.trap_plies_left = 2;
+        crate::movegen::generate_pseudo_moves(self, &mut list, false, 0x3F, true);
+        let defender = self.side;
+        let mut found = false;
+        for i in 0..list.len {
+            let mv = list.moves[i];
+            let u = self.make_move(mv);
+            if !self.in_check(defender) {
+                found = true;
+            }
+            self.unmake_move(mv, &u);
+            if found {
+                break;
+            }
+        }
+        self.trap_plies_left = saved_td;
+        found
+    }
+
     #[inline]
     pub fn make_move(&mut self, mv: Move) -> Undo {
         let turn_color = self.side;
@@ -636,6 +703,7 @@ impl Board {
         let us = self.color_at(from);
         let moved = self.mailbox[from] as usize;
         let is_sch = self.variant == VARIANT_SCHRODINGER;
+        let is_td = self.variant == VARIANT_TRAPDOOR;
 
         let mut undo = Undo {
             castling: self.castling,
@@ -652,6 +720,11 @@ impl Board {
             sch: self.sch,
             collapsed: [(0, 0, 0, 0); 16],
             collapsed_len: 0,
+            trap_plies_left: self.trap_plies_left,
+            trap_dropped: [(0, 0, 0); 28],
+            trap_dropped_len: 0,
+            trap_auto_promo: [(0, 0); 12],
+            trap_auto_promo_len: 0,
         };
 
         if is_sch {
@@ -860,6 +933,79 @@ impl Board {
         self.halfmove = if reset_hm { 0 } else { self.halfmove + 1 };
         self.side = them;
         self.hash ^= ZOBRIST.side;
+
+        // Trapdoor Chess: decrement countdown and execute exact Move-12 Outer-Ring Drop!
+        if is_td && self.trap_plies_left > 0 {
+            if self.trap_plies_left == 1 {
+                // Only drop if the move is legal on 8x8 AND did not already deliver checkmate on 8x8!
+                if !self.in_check(us) {
+                    let pre_drop_mate = self.in_check(them) && !self.has_any_legal_move_pre_drop();
+                    if !pre_drop_mate {
+                        self.hash ^= ZOBRIST.trap_plies[1] ^ ZOBRIST.trap_plies[0];
+                        self.trap_plies_left = 0;
+
+                        // Remove all outer-ring pieces (recording for O(1) zero-heap unmake!)
+                        let mut rim = self.all_occ & OUTER_RING_BB;
+                        while rim != 0 {
+                            let sq = rim.trailing_zeros() as usize;
+                            rim &= rim - 1;
+                            let col = self.color_at(sq);
+                            let pt = self.mailbox[sq] as usize;
+                            if (undo.trap_dropped_len as usize) < 28 {
+                                undo.trap_dropped[undo.trap_dropped_len as usize] =
+                                    (col as u8, pt as u8, sq as u8);
+                                undo.trap_dropped_len += 1;
+                            }
+                            self.remove_piece(col, pt, sq);
+                        }
+
+                        // Permanently clear castling rights & any outer-ring en passant square
+                        if self.castling != 0 {
+                            self.hash ^= ZOBRIST.castling[self.castling as usize];
+                            self.castling = 0;
+                            self.hash ^= ZOBRIST.castling[0];
+                        }
+                        if self.ep_sq < 64 && (OUTER_RING_BB & (1u64 << (self.ep_sq as usize))) != 0 {
+                            self.hash ^= ZOBRIST.ep_file[(self.ep_sq & 7) as usize];
+                            self.ep_sq = NO_SQ;
+                        }
+
+                        // Auto-promote surviving pawns already standing on the new 6x6 back ranks (rank 7 for W, rank 2 for B)
+                        let mut wp_auto = self.pieces[WHITE][PAWN] & RANK_7 & INNER_6X6_BB;
+                        while wp_auto != 0 {
+                            let sq = wp_auto.trailing_zeros() as usize;
+                            wp_auto &= wp_auto - 1;
+                            if (undo.trap_auto_promo_len as usize) < 12 {
+                                undo.trap_auto_promo[undo.trap_auto_promo_len as usize] = (WHITE as u8, sq as u8);
+                                undo.trap_auto_promo_len += 1;
+                            }
+                            self.remove_piece(WHITE, PAWN, sq);
+                            self.put_piece(WHITE, QUEEN, sq);
+                        }
+                        let mut bp_auto = self.pieces[BLACK][PAWN] & RANK_2 & INNER_6X6_BB;
+                        while bp_auto != 0 {
+                            let sq = bp_auto.trailing_zeros() as usize;
+                            bp_auto &= bp_auto - 1;
+                            if (undo.trap_auto_promo_len as usize) < 12 {
+                                undo.trap_auto_promo[undo.trap_auto_promo_len as usize] = (BLACK as u8, sq as u8);
+                                undo.trap_auto_promo_len += 1;
+                            }
+                            self.remove_piece(BLACK, PAWN, sq);
+                            self.put_piece(BLACK, QUEEN, sq);
+                        }
+
+                        if undo.trap_dropped_len > 0 {
+                            self.halfmove = 0;
+                        }
+                    }
+                }
+            } else {
+                let prev = self.trap_plies_left as usize;
+                self.trap_plies_left -= 1;
+                self.hash ^= ZOBRIST.trap_plies[prev] ^ ZOBRIST.trap_plies[prev - 1];
+            }
+        }
+
         self.history_hashes.push(self.hash);
 
         undo
@@ -872,7 +1018,23 @@ impl Board {
         let prev_side = next_side ^ 1;
         self.side = prev_side;
 
-        // First reverse any Schrödinger automatic collapses
+        // First reverse Trapdoor Move-12 auto-promotions & dropped rim pieces (exact reverse order of make_move!)
+        if undo.trap_auto_promo_len > 0 {
+            for k in (0..(undo.trap_auto_promo_len as usize)).rev() {
+                let (col, sq) = undo.trap_auto_promo[k];
+                self.remove_piece(col as usize, QUEEN, sq as usize);
+                self.put_piece(col as usize, PAWN, sq as usize);
+            }
+        }
+        if undo.trap_dropped_len > 0 {
+            for k in (0..(undo.trap_dropped_len as usize)).rev() {
+                let (col, pt, sq) = undo.trap_dropped[k];
+                self.put_piece(col as usize, pt as usize, sq as usize);
+            }
+        }
+        self.trap_plies_left = undo.trap_plies_left;
+
+        // Next reverse any Schrödinger automatic collapses
         if undo.collapsed_len > 0 {
             for k in (0..(undo.collapsed_len as usize)).rev() {
                 let (col, sq, old_pt, new_pt) = undo.collapsed[k];
@@ -939,24 +1101,31 @@ impl Board {
     }
 
     #[inline]
-    pub fn make_null_move(&mut self) -> (u8, u64) {
+    pub fn make_null_move(&mut self) -> (u8, u64, u8) {
         let prev_ep = self.ep_sq;
         let prev_hash = self.hash;
+        let prev_td = self.trap_plies_left;
         if self.ep_sq < 64 {
             self.hash ^= ZOBRIST.ep_file[(self.ep_sq & 7) as usize];
             self.ep_sq = NO_SQ;
         }
+        if self.variant == VARIANT_TRAPDOOR && self.trap_plies_left > 1 {
+            let p = self.trap_plies_left as usize;
+            self.trap_plies_left -= 1;
+            self.hash ^= ZOBRIST.trap_plies[p] ^ ZOBRIST.trap_plies[p - 1];
+        }
         self.side ^= 1;
         self.hash ^= ZOBRIST.side;
         self.history_hashes.push(self.hash);
-        (prev_ep, prev_hash)
+        (prev_ep, prev_hash, prev_td)
     }
 
     #[inline]
-    pub fn unmake_null_move(&mut self, prev_ep: u8, prev_hash: u64) {
+    pub fn unmake_null_move(&mut self, prev_ep: u8, prev_hash: u64, prev_td: u8) {
         self.history_hashes.pop();
         self.side ^= 1;
         self.ep_sq = prev_ep;
+        self.trap_plies_left = prev_td;
         self.hash = prev_hash;
     }
 
