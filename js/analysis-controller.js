@@ -2,7 +2,7 @@
  * Full Chess.com 11-Tier Game Review & Secret "lol" Live Arrows */
 'use strict';
 
-const ANALYSIS_ASSET_QUERY = '?v=20261215a';
+const ANALYSIS_ASSET_QUERY = '?v=20261215b';
 
 const REVIEW_TIER_STYLES = Object.freeze({
   book: { label: 'Book', symbol: 'B', bg: '#a88865', ring: '#7b6246', color: '#ffffff' },
@@ -427,9 +427,11 @@ function getInteractiveExploreState() {
   return gameState;
 }
 
-function enterAnalysisVariationAtPly(startPly) {
+function enterAnalysisVariationAtPly(startPly, forceSnapshot = false) {
   const clamped = Math.max(0, Math.min(gameState.moveHistory.length, startPly));
-  const needsBranchSnapshot = !analysisState.branchOrigin && (clamped < gameState.moveHistory.length || net.mode !== 'local');
+  const needsBranchSnapshot =
+    !analysisState.branchOrigin &&
+    (forceSnapshot || clamped < gameState.moveHistory.length || net.mode !== 'local');
   if (needsBranchSnapshot) {
     analysisState.branchOrigin = {
       savedState: cloneState(gameState),
@@ -460,6 +462,28 @@ function enterAnalysisVariationAtPly(startPly) {
   clearSelection();
   clearAnnotations();
   return branchState;
+}
+
+function promoteAnalysisVariationToMainLine() {
+  if (!analysisState.branchOrigin) return false;
+  analysisState.branchOrigin = null;
+  net.mode = 'local';
+  // Clear stale review metrics from the discarded main line while keeping live analysis running
+  analysisState.review.running = false;
+  analysisState.review.progress = 0;
+  analysisState.review.total = 0;
+  analysisState.review.done = false;
+  analysisState.review.whiteAccuracy = null;
+  analysisState.review.blackAccuracy = null;
+  analysisState.review.evals = [];
+  analysisState.review.mateIns = [];
+  analysisState.review.bestMoves = [];
+  analysisState.review.moves = [];
+  if (typeof setGameFeedback === 'function') {
+    setGameFeedback('Variation set as main line.');
+  }
+  renderAll();
+  return true;
 }
 
 function exitAnalysisVariation() {
@@ -498,9 +522,10 @@ function playAnalysisPvPrefix(lineObj, stepIndex = 0) {
       : [];
   const count = Math.max(1, Math.min(ucis.length || 1, stepIndex + 1));
 
-  // If viewing historical ply or finished non-local match, enter non-destructive variation branch first!
-  if (!isViewingLive() || net.mode !== 'local') {
-    enterAnalysisVariationAtPly(viewPly);
+  // If viewing historical ply, finished non-local match, or jumping multiple plies deep to preview a line,
+  // enter a non-destructive variation branch first (with "Set as Main Line" + "Back"!)
+  if (!isViewingLive() || net.mode !== 'local' || stepIndex >= 1) {
+    enterAnalysisVariationAtPly(viewPly, stepIndex >= 1);
   } else if (gameState.status !== 'playing') {
     return false;
   }
@@ -600,15 +625,70 @@ function formatUciPvToSan(state, pvStr, maxMoves = 6) {
   return parseUciPvToSteps(state, pvStr, maxMoves).text;
 }
 
-function buildArrowFromResolvedMove(move, turnColor) {
+// Visual quality tier for MultiPV arrows & lines so #1 Best Move is unmistakably primary (bold Green)
+// and alternatives clearly show whether they are nearly equal, solid, dubious, or losing (never misleading blue for a blunder!).
+const ANALYSIS_ARROW_STYLES = {
+  best: { tier: 'best', rgb: '62, 207, 118', opacity: 0.90, scale: 1.0, outline: true, accentHex: '#3ecf76' },
+  strong: { tier: 'strong', rgb: '94, 212, 186', opacity: 0.66, scale: 0.78, outline: false, accentHex: '#5ed4ba' },
+  good: { tier: 'good', rgb: '96, 168, 240', opacity: 0.60, scale: 0.76, outline: false, accentHex: '#60a8f0' },
+  dubious: { tier: 'dubious', rgb: '242, 181, 68', opacity: 0.64, scale: 0.73, outline: false, accentHex: '#f2b544' },
+  bad: { tier: 'bad', rgb: '235, 87, 87', opacity: 0.62, scale: 0.70, outline: false, accentHex: '#eb5757' }
+};
+
+function getAnalysisLineQuality(bestLine, candLine, turnColor, rankIndex = 1) {
+  if (rankIndex === 0 || !bestLine || !candLine) {
+    return ANALYSIS_ARROW_STYLES.best;
+  }
+  const moverSign = turnColor === 'b' ? -1 : 1;
+  const bestCp = Number(bestLine.evalCp || 0);
+  const candCp = Number(candLine.evalCp || 0);
+  const bestMoverCp = bestCp * moverSign;
+  const candMoverCp = candCp * moverSign;
+
+  const bestWhiteWin = cpToWhiteWinPct(bestCp);
+  const candWhiteWin = cpToWhiteWinPct(candCp);
+  const bestWin = turnColor === 'b' ? 100 - bestWhiteWin : bestWhiteWin;
+  const candWin = turnColor === 'b' ? 100 - candWhiteWin : candWhiteWin;
+  const winDrop = Math.max(0, bestWin - candWin);
+
+  const bestMate = bestLine.mateIn !== null && bestLine.mateIn !== undefined ? bestLine.mateIn : null;
+  const candMate = candLine.mateIn !== null && candLine.mateIn !== undefined ? candLine.mateIn : null;
+  const bestIsWinningMate = bestMate !== null && bestMate * moverSign > 0;
+  const candIsWinningMate = candMate !== null && candMate * moverSign > 0;
+  const bestIsLosingMate = bestMate !== null && bestMate * moverSign < 0;
+  const candIsLosingMate = candMate !== null && candMate * moverSign < 0;
+
+  if (
+    (candIsLosingMate && !bestIsLosingMate) ||
+    winDrop >= 15.0 ||
+    (bestMoverCp >= -60 && candMoverCp <= -260)
+  ) {
+    return ANALYSIS_ARROW_STYLES.bad;
+  }
+  if ((bestIsWinningMate && !candIsWinningMate) || winDrop >= 6.5) {
+    return ANALYSIS_ARROW_STYLES.dubious;
+  }
+  if (winDrop >= 2.2) {
+    return ANALYSIS_ARROW_STYLES.good;
+  }
+  return ANALYSIS_ARROW_STYLES.strong;
+}
+
+function buildArrowFromResolvedMove(move, turnColor, quality = null) {
   if (!move) return null;
+  const q = quality || ANALYSIS_ARROW_STYLES.best;
   if (move.isDrop && move.to) {
     return {
       isDrop: true,
       dropType: move.dropType,
       color: turnColor || 'w',
       from: null,
-      to: { r: move.to.r, c: move.to.c }
+      to: { r: move.to.r, c: move.to.c },
+      quality: q.tier,
+      rgb: q.rgb,
+      opacity: q.opacity,
+      scale: q.scale,
+      outline: Boolean(q.outline)
     };
   }
   if (move.from && move.to) {
@@ -618,7 +698,12 @@ function buildArrowFromResolvedMove(move, turnColor) {
       to: { r: move.to.r, c: move.to.c },
       promotion: move.promotion || null,
       isTeleport: Boolean(move.isTeleport),
-      isRewind: Boolean(move.isRewind)
+      isRewind: Boolean(move.isRewind),
+      quality: q.tier,
+      rgb: q.rgb,
+      opacity: q.opacity,
+      scale: q.scale,
+      outline: Boolean(q.outline)
     };
   }
   return null;
@@ -1061,13 +1146,20 @@ function applyAnalysisResult(res, stateOrTurn, options = {}) {
   analysisState.depth = resDepth;
 
   if (!evalOnly) {
-    analysisState.lines = res.lines || [];
-    const primaryMove = res.lines?.[0]?.move || res.bestMove || null;
-    const primaryArrow = buildArrowFromResolvedMove(primaryMove, turnColor);
+    const rawLines = Array.isArray(res.lines) ? res.lines : [];
+    const topLine = rawLines[0] || { evalCp: res.evalCp || 0, mateIn: res.mateIn ?? null };
+    analysisState.lines = rawLines.map((ln, idx) => {
+      const q = getAnalysisLineQuality(topLine, ln, turnColor, idx);
+      return { ...ln, quality: q.tier, qualityAccent: q.accentHex };
+    });
+
+    const primaryMove = rawLines[0]?.move || res.bestMove || null;
+    const primaryArrow = buildArrowFromResolvedMove(primaryMove, turnColor, ANALYSIS_ARROW_STYLES.best);
     let secondaryArrow = null;
-    if (Array.isArray(res.lines) && res.lines.length > 1) {
-      for (let i = 1; i < res.lines.length; i++) {
-        const cand = buildArrowFromResolvedMove(res.lines[i]?.move, turnColor);
+    if (rawLines.length > 1) {
+      for (let i = 1; i < rawLines.length; i++) {
+        const q = getAnalysisLineQuality(topLine, rawLines[i], turnColor, i);
+        const cand = buildArrowFromResolvedMove(rawLines[i]?.move, turnColor, q);
         if (cand && !areArrowsSameMove(primaryArrow, cand)) {
           secondaryArrow = cand;
           break;
@@ -2210,7 +2302,7 @@ function renderAnalysisUI() {
     dom.analysisBranchBar.classList.toggle('hidden', !inBranch);
     if (inBranch && dom.analysisBranchLabel) {
       const startMove = Math.floor(analysisState.branchOrigin.branchStartPly / 2) + 1;
-      dom.analysisBranchLabel.textContent = `Exploring line from move ${startMove}`;
+      dom.analysisBranchLabel.textContent = `Line from move ${startMove}`;
     }
   }
 
@@ -2302,7 +2394,8 @@ function renderAnalysisUI() {
       for (let i = 0; i < Math.min(3, analysisState.lines.length); i++) {
         const ln = analysisState.lines[i];
         const row = document.createElement('div');
-        row.className = 'analysis-line-row';
+        const qTier = ln.quality || (i === 0 ? 'best' : 'good');
+        row.className = `analysis-line-row quality-${qTier}`;
 
         const sc = document.createElement('button');
         sc.type = 'button';

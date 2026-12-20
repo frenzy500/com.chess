@@ -282,6 +282,7 @@ function cacheDom() {
   dom.analysisCloseBtn = document.getElementById('analysis-close-btn');
   dom.analysisBranchBar = document.getElementById('analysis-branch-bar');
   dom.analysisBranchLabel = document.getElementById('analysis-branch-label');
+  dom.analysisBranchPromoteBtn = document.getElementById('analysis-branch-promote-btn');
   dom.analysisBranchBackBtn = document.getElementById('analysis-branch-back-btn');
   dom.analysisReviewCard = document.getElementById('analysis-review-card');
   dom.analysisLines = document.getElementById('analysis-lines');
@@ -1350,6 +1351,13 @@ function initUI() {
   if (dom.analysisCloseBtn) {
     dom.analysisCloseBtn.addEventListener('click', () => setAnalysisModeEnabled(false));
   }
+  if (dom.analysisBranchPromoteBtn) {
+    dom.analysisBranchPromoteBtn.addEventListener('click', () => {
+      if (typeof promoteAnalysisVariationToMainLine === 'function') {
+        promoteAnalysisVariationToMainLine();
+      }
+    });
+  }
   if (dom.analysisBranchBackBtn) {
     dom.analysisBranchBackBtn.addEventListener('click', () => {
       if (typeof exitAnalysisVariation === 'function') exitAnalysisVariation();
@@ -1648,8 +1656,10 @@ if (typeof module !== 'undefined' && module.exports) {
     isAnalysisExploreBoardActive,
     getInteractiveExploreState,
     enterAnalysisVariationAtPly,
+    promoteAnalysisVariationToMainLine,
     exitAnalysisVariation,
     playAnalysisPvPrefix,
+    getAnalysisLineQuality,
     classifyReviewMoveRich,
     computeAnalysisPositionKey
   };

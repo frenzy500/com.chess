@@ -578,7 +578,8 @@ function createSvgEl(tag, attrs) {
   return el;
 }
 
-function buildDropHintElement(arrow, opacity = 0.86, rgb = '62, 207, 118') {
+function buildDropHintElement(arrow, opacity = 0.86, rgb = '62, 207, 118', opts = {}) {
+  const scale = Number.isFinite(opts.scale) ? opts.scale : 1;
   const toCol = boardFlipped ? 7 - arrow.to.c : arrow.to.c;
   const toRow = boardFlipped ? 7 - arrow.to.r : arrow.to.r;
   const cx = toCol * 100 + 50;
@@ -589,21 +590,21 @@ function buildDropHintElement(arrow, opacity = 0.86, rgb = '62, 207, 118') {
     createSvgEl('circle', {
       cx,
       cy,
-      r: 38,
+      r: Math.round(38 * scale),
       fill: `rgba(${rgb}, ${(opacity * 0.28).toFixed(2)})`,
       stroke: `rgba(${rgb}, ${opacity})`,
-      'stroke-width': 8
+      'stroke-width': Math.max(5, Math.round(8 * scale))
     })
   );
   const label = createSvgEl('text', {
     x: cx,
-    y: cy + 12,
+    y: cy + Math.round(12 * scale),
     'text-anchor': 'middle',
     fill: '#ffffff',
     stroke: 'rgba(0,0,0,0.65)',
     'stroke-width': 3,
     'paint-order': 'stroke',
-    'font-size': 34,
+    'font-size': Math.round(34 * scale),
     'font-weight': 800,
     'font-family': 'system-ui, sans-serif'
   });
@@ -612,13 +613,15 @@ function buildDropHintElement(arrow, opacity = 0.86, rgb = '62, 207, 118') {
   return g;
 }
 
-function buildArrowElement(arrow, opacity = 0.82, rgb = '248, 170, 35') {
+function buildArrowElement(arrow, opacity = 0.82, rgb = '248, 170, 35', opts = {}) {
   if (arrow && arrow.isDrop && arrow.to) {
-    return buildDropHintElement(arrow, opacity, rgb);
+    return buildDropHintElement(arrow, opacity, rgb, opts);
   }
   if (!arrow || !arrow.from || !arrow.to) {
     return createSvgEl('g', {});
   }
+  const scale = Number.isFinite(opts.scale) ? opts.scale : 1;
+  const outline = Boolean(opts.outline);
   const fromCol = boardFlipped ? 7 - arrow.from.c : arrow.from.c;
   const fromRow = boardFlipped ? 7 - arrow.from.r : arrow.from.r;
   const toCol = boardFlipped ? 7 - arrow.to.c : arrow.to.c;
@@ -637,6 +640,8 @@ function buildArrowElement(arrow, opacity = 0.82, rgb = '248, 170, 35') {
 
   const color = `rgba(${rgb}, ${opacity})`;
   const g = createSvgEl('g', {});
+  const neckDist = Math.round(36 * Math.max(0.84, scale));
+  const headHalf = Math.round(28 * scale);
 
   if (isKnightL) {
     // Chess.com-style bent L-arrow for Knight jumps
@@ -644,24 +649,48 @@ function buildArrowElement(arrow, opacity = 0.82, rgb = '248, 170, 35') {
     const cornerY = Math.abs(dRow) === 2 ? y2 : y1;
     const ux = Math.sign(x2 - cornerX);
     const uy = Math.sign(y2 - cornerY);
-    const neckX = x2 - ux * 36;
-    const neckY = y2 - uy * 36;
-
-    const polyLine = createSvgEl('polyline', {
-      points: `${x1},${y1} ${cornerX},${cornerY} ${neckX},${neckY}`,
-      fill: 'none',
-      stroke: color,
-      'stroke-width': 22,
-      'stroke-linecap': 'round',
-      'stroke-linejoin': 'round'
-    });
+    const neckX = x2 - ux * neckDist;
+    const neckY = y2 - uy * neckDist;
+    const strokeW = Math.round(22 * scale);
 
     const px = -uy;
     const py = ux;
     const tipX = x2 - ux * 6;
     const tipY = y2 - uy * 6;
+    const headPts = `${tipX},${tipY} ${neckX + px * headHalf},${neckY + py * headHalf} ${neckX - px * headHalf},${neckY - py * headHalf}`;
+
+    if (outline) {
+      g.appendChild(
+        createSvgEl('polyline', {
+          points: `${x1},${y1} ${cornerX},${cornerY} ${neckX},${neckY}`,
+          fill: 'none',
+          stroke: 'rgba(14, 20, 15, 0.44)',
+          'stroke-width': strokeW + 5,
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round'
+        })
+      );
+      g.appendChild(
+        createSvgEl('polygon', {
+          points: headPts,
+          fill: 'rgba(14, 20, 15, 0.44)',
+          stroke: 'rgba(14, 20, 15, 0.44)',
+          'stroke-width': 5,
+          'stroke-linejoin': 'round'
+        })
+      );
+    }
+
+    const polyLine = createSvgEl('polyline', {
+      points: `${x1},${y1} ${cornerX},${cornerY} ${neckX},${neckY}`,
+      fill: 'none',
+      stroke: color,
+      'stroke-width': strokeW,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round'
+    });
     const head = createSvgEl('polygon', {
-      points: `${tipX},${tipY} ${neckX + px * 28},${neckY + py * 28} ${neckX - px * 28},${neckY - py * 28}`,
+      points: headPts,
       fill: color
     });
 
@@ -682,13 +711,12 @@ function buildArrowElement(arrow, opacity = 0.82, rgb = '248, 170, 35') {
 
   const startX = x1 + ux * 18;
   const startY = y1 + uy * 18;
-  const neckX = x2 - ux * 36;
-  const neckY = y2 - uy * 36;
+  const neckX = x2 - ux * neckDist;
+  const neckY = y2 - uy * neckDist;
   const tipX = x2 - ux * 6;
   const tipY = y2 - uy * 6;
 
-  const shaftHalf = 11;
-  const headHalf = 28;
+  const shaftHalf = Math.round(11 * scale);
 
   const pts = [
     `${startX + px * shaftHalf},${startY + py * shaftHalf}`,
@@ -700,7 +728,14 @@ function buildArrowElement(arrow, opacity = 0.82, rgb = '248, 170, 35') {
     `${startX - px * shaftHalf},${startY - py * shaftHalf}`
   ].join(' ');
 
-  g.appendChild(createSvgEl('polygon', { points: pts, fill: color }));
+  const polyAttrs = { points: pts, fill: color };
+  if (outline) {
+    polyAttrs.stroke = 'rgba(14, 20, 15, 0.44)';
+    polyAttrs['stroke-width'] = 3.2;
+    polyAttrs['stroke-linejoin'] = 'round';
+    polyAttrs['paint-order'] = 'stroke';
+  }
+  g.appendChild(createSvgEl('polygon', polyAttrs));
   return g;
 }
 
@@ -755,13 +790,31 @@ function renderArrowsOverlay() {
         }
       }
       if (analysisState.secondArrow) {
-        dom.boardArrows.appendChild(buildArrowElement(analysisState.secondArrow, 0.68, '78, 178, 250'));
+        const sArr = analysisState.secondArrow;
+        dom.boardArrows.appendChild(
+          buildArrowElement(
+            sArr,
+            Number.isFinite(sArr.opacity) ? sArr.opacity : 0.62,
+            sArr.rgb || '96, 168, 240',
+            { scale: Number.isFinite(sArr.scale) ? sArr.scale : 0.76, outline: false }
+          )
+        );
       }
       if (analysisState.bestArrow) {
-        dom.boardArrows.appendChild(buildArrowElement(analysisState.bestArrow, 0.88, '62, 207, 118'));
+        const bArr = analysisState.bestArrow;
+        dom.boardArrows.appendChild(
+          buildArrowElement(
+            bArr,
+            Number.isFinite(bArr.opacity) ? bArr.opacity : 0.90,
+            bArr.rgb || '62, 207, 118',
+            { scale: Number.isFinite(bArr.scale) ? bArr.scale : 1.0, outline: true }
+          )
+        );
       }
     } else if (typeof isSecretAssistActive === 'function' && isSecretAssistActive() && analysisState.secretArrow) {
-      dom.boardArrows.appendChild(buildArrowElement(analysisState.secretArrow, 0.82, '62, 207, 118'));
+      dom.boardArrows.appendChild(
+        buildArrowElement(analysisState.secretArrow, 0.86, '62, 207, 118', { scale: 1.0, outline: true })
+      );
     }
   }
 

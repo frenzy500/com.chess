@@ -506,6 +506,7 @@ async function runAsyncAnalysisRegressionTests() {
       },
       step: (ply) => { viewPly = ply; },
       playPv: (ln, idx) => playAnalysisPvPrefix(ln, idx),
+      promoteBranch: () => promoteAnalysisVariationToMainLine(),
       exitBranch: () => exitAnalysisVariation(),
       getState: () => gameState,
       getViewPly: () => viewPly,
@@ -526,7 +527,156 @@ async function runAsyncAnalysisRegressionTests() {
   assert.deepStrictEqual(Array.from(br.getState().moveHistory), ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6'], 'Original 6-ply main line restored completely untouched');
   assert.strictEqual(br.getViewPly(), 2, 'View ply restored to branch origin ply');
 
-  console.log('6. PASS: Dice analysis sync, Trapdoor routing, 11-tier Chess.com Review & Interactive Line Explorer verified!');
+  // 6E. "Set as Main Line" commits explored variation permanently as the main game line!
+  br.playPv({ pvUcis: ['f1c4', 'g8f6', 'd2d3'], evalCp: 25, mateIn: null }, 2);
+  assert.strictEqual(br.hasBranch(), true, 'Entered variation branch again');
+  assert.strictEqual(br.promoteBranch(), true, 'Set as Main Line succeeds');
+  assert.strictEqual(br.hasBranch(), false, 'Branch bar hides after setting variation as main line');
+  assert.deepStrictEqual(Array.from(br.getState().moveHistory), ['e4', 'e5', 'Bc4', 'Nf6', 'd3'], 'Explored variation is now permanently the main line');
+  assert.strictEqual(br.exitBranch(), false, 'No prior branch left to revert after promotion');
+
+  // Jumping multi-move PV prefix from the live end of a local game also creates a reversible variation branch!
+  assert.strictEqual(br.playPv({ pvUcis: ['f8c5', 'c2c3'], evalCp: 10, mateIn: null }, 1), true);
+  assert.strictEqual(br.hasBranch(), true, 'Multi-move PV jump at live end enters branch so user can Back or Set as Main Line');
+  assert.strictEqual(br.exitBranch(), true);
+  assert.deepStrictEqual(Array.from(br.getState().moveHistory), ['e4', 'e5', 'Bc4', 'Nf6', 'd3']);
+
+  // 6F. Quality-Coded MultiPV Arrows: Green for #1 Best, Teal/Blue/Amber/Red for #2 based on real quality drop!
+  const qBest = engine.getAnalysisLineQuality({ evalCp: 40, mateIn: null }, { evalCp: 40, mateIn: null }, 'w', 0);
+  assert.strictEqual(qBest.tier, 'best');
+  assert.strictEqual(qBest.rgb, '62, 207, 118');
+  assert.strictEqual(qBest.scale, 1.0);
+  assert.strictEqual(qBest.outline, true);
+
+  const qStrong = engine.getAnalysisLineQuality({ evalCp: 40, mateIn: null }, { evalCp: 30, mateIn: null }, 'w', 1);
+  assert.strictEqual(qStrong.tier, 'strong', 'Nearly-tied #2 gets teal strong tier');
+  assert(qStrong.scale < 1.0, 'Secondary arrow is slimmer than #1 Best arrow');
+
+  const qGood = engine.getAnalysisLineQuality({ evalCp: 120, mateIn: null }, { evalCp: 60, mateIn: null }, 'w', 1);
+  assert.strictEqual(qGood.tier, 'good', 'Slightly weaker #2 gets calm blue tier');
+
+  const qDubious = engine.getAnalysisLineQuality({ evalCp: 180, mateIn: null }, { evalCp: 40, mateIn: null }, 'w', 1);
+  assert.strictEqual(qDubious.tier, 'dubious', 'Inaccuracy #2 gets amber tier (not blue)');
+
+  const qMissedMate = engine.getAnalysisLineQuality({ evalCp: 29000, mateIn: 3 }, { evalCp: 150, mateIn: null }, 'w', 1);
+  assert.strictEqual(qMissedMate.tier, 'bad', 'Missing forced mate for +1.5 has >=15% winDrop -> red/bad tier');
+
+  const qBad = engine.getAnalysisLineQuality({ evalCp: 50, mateIn: null }, { evalCp: -320, mateIn: null }, 'w', 1);
+  assert.strictEqual(qBad.tier, 'bad', 'Losing #2 gets red tier (never misleading blue!)');
+  assert.strictEqual(qBad.rgb, '235, 87, 87');
+
+  const qBlunderMate = engine.getAnalysisLineQuality({ evalCp: 0, mateIn: null }, { evalCp: -29000, mateIn: -3 }, 'w', 1);
+  assert.strictEqual(qBlunderMate.tier, 'bad', 'Blundering into forced mate gets red tier');
+
+  const qLostResistance = engine.getAnalysisLineQuality({ evalCp: -600, mateIn: null }, { evalCp: -620, mateIn: null }, 'w', 1);
+  assert.strictEqual(qLostResistance.tier, 'strong', 'In an already-lost position, an equally good defensive try is not falsely marked bad');
+
+  // 6G. Verify actual rendered SVG arrow fills, outline & layering (#1 bold outlined Green on top of slimmer Red #2!)
+  const svgEls = new Map();
+  const makeSvgMock = (id = '') => {
+    const attrs = new Map();
+    const classes = new Set();
+    return {
+      id,
+      attrs,
+      children: [],
+      textContent: '',
+      checked: true,
+      disabled: false,
+      value: '',
+      dataset: {},
+      style: { setProperty() {} },
+      classList: {
+        add(...cs) { cs.forEach((c) => classes.add(c)); },
+        remove(...cs) { cs.forEach((c) => classes.delete(c)); },
+        toggle(c, f) { if (f === undefined) { if (classes.has(c)) classes.delete(c); else classes.add(c); } else if (f) classes.add(c); else classes.delete(c); },
+        contains(c) { return classes.has(c); }
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k); },
+      addEventListener() {},
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      focus() {},
+      getBoundingClientRect() { return { left: 0, top: 0, width: 260, height: 54 }; },
+      appendChild(ch) { this.children.push(ch); return ch; },
+      append(...chs) { this.children.push(...chs); },
+      replaceChildren(...chs) { this.children = [...chs]; }
+    };
+  };
+  const getSvgEl = (id) => {
+    if (!svgEls.has(id)) svgEls.set(id, makeSvgMock(id));
+    return svgEls.get(id);
+  };
+  const svgBox = runAppInContext(
+    {
+      document: {
+        readyState: 'complete',
+        body: makeSvgMock('body'),
+        getElementById: getSvgEl,
+        createElement: (t) => makeSvgMock(t),
+        createElementNS: (_ns, t) => makeSvgMock(t),
+        createDocumentFragment: () => makeSvgMock('frag'),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener: () => {}
+      },
+      window: {
+        location: { search: '', pathname: '/', hash: '', origin: 'https://example.test' },
+        history: { replaceState: () => {} },
+        addEventListener: () => {},
+        innerWidth: 1280,
+        innerHeight: 800
+      },
+      localStorage: { getItem: () => null, setItem: () => {} },
+      URLSearchParams,
+      performance: { now: () => Date.now() },
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      setInterval: () => 0,
+      clearInterval: () => {}
+    },
+    `
+    globalThis.__svgApi = {
+      testArrows: () => {
+        net.mode = 'local';
+        const p = parseFenOrPgnInput('6k1/5ppp/8/8/8/8/r4PPP/4R1K1 w - - 0 1');
+        gameState = p.state;
+        viewPly = 0;
+        analysisState.enabled = true;
+        analysisState.showArrows = true;
+        const m1 = parseUciMoveForState('e1e8', gameState);
+        const m2 = parseUciMoveForState('e1d1', gameState);
+        applyAnalysisResult({
+          depth: 18,
+          evalCp: 29000,
+          mateIn: 1,
+          bestMove: m1,
+          lines: [
+            { uci: 'e1e8', move: m1, evalCp: 29000, mateIn: 1, pvUcis: ['e1e8'], pvSans: ['Re8#'], pvText: 'Re8#' },
+            { uci: 'e1d1', move: m2, evalCp: -29000, mateIn: -1, pvUcis: ['e1d1'], pvSans: ['Rd1'], pvText: 'Rd1' }
+          ]
+        }, gameState);
+        return {
+          arrowGroups: dom.boardArrows.children,
+          lineRows: dom.analysisLines.children
+        };
+      }
+    };
+    `
+  );
+  const svgRes = svgBox.__svgApi.testArrows();
+  assert.strictEqual(svgRes.arrowGroups.length, 2, 'Renders both #2 and #1 arrows in SVG overlay');
+  const secondPoly = svgRes.arrowGroups[0].children[0];
+  const bestPoly = svgRes.arrowGroups[1].children[0];
+  assert.strictEqual(secondPoly.getAttribute('fill'), 'rgba(235, 87, 87, 0.62)', 'Losing #2 arrow renders in soft Red (never blue!)');
+  assert.strictEqual(secondPoly.getAttribute('stroke'), undefined, 'Secondary arrow has no heavy outline');
+  assert.strictEqual(bestPoly.getAttribute('fill'), 'rgba(62, 207, 118, 0.9)', '#1 Best arrow renders on top in bold Green');
+  assert.strictEqual(bestPoly.getAttribute('stroke'), 'rgba(14, 20, 15, 0.44)', '#1 Best arrow has crisp dark edge halo');
+  assert(svgRes.lineRows[0].className.includes('quality-best'), 'Line #1 row tagged quality-best');
+  assert(svgRes.lineRows[1].className.includes('quality-bad'), 'Losing Line #2 row tagged quality-bad');
+
+  console.log('6. PASS: Dice sync, Trapdoor routing, 11-tier Review, Quality-Coded SVG Arrows & Set-as-Main-Line verified!');
 }
 
 runAsyncAnalysisRegressionTests()
